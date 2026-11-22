@@ -39,6 +39,25 @@ const CashUpSchema = new mongoose.Schema(
       card: { type: Number, default: 0 },
     },
 
+    /**
+     * How the cash was counted: how many of each note and coin.
+     *
+     * Kept because a total that is disputed a week later can then be
+     * checked a row at a time instead of recounted from nothing — and
+     * because "fourteen fifties" is a thing somebody can remember and
+     * argue with, where "GH₵4,820" is not.
+     *
+     * Optional. A cash-up closed before this existed has none, and a
+     * figure typed rather than counted is still a valid figure.
+     */
+    counted_notes: [
+      {
+        denomination: { type: Number, required: true },
+        count: { type: Number, required: true, min: 0 },
+        _id: false,
+      },
+    ],
+
     // counted − expected, per tender. Negative is money missing.
     variance: {
       cash: { type: Number, default: 0 },

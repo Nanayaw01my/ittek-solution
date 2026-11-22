@@ -9,6 +9,7 @@ import RefreshButton from '../components/RefreshButton'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { formatCurrency, getRoleLevel } from '../utils/helpers'
 import { getDayReckoning, getCashUps, closeDay, reopenDay } from '../api/cashUp'
+import DrawerCount, { drawerTotal } from '../components/DrawerCount'
 import useAuthStore from '../store/authStore'
 
 const TENDERS = [
@@ -40,6 +41,12 @@ export default function CashUp() {
   const queryClient = useQueryClient()
   const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'))
   const [counted, setCounted] = useState({ cash: '', mobile_money: '', card: '' })
+  /**
+   * The drawer, denomination by denomination. The cash figure is this
+   * added up rather than typed, so nobody does arithmetic with a bundle
+   * of notes in their hand.
+   */
+  const [drawer, setDrawer] = useState({})
   const [floatKept, setFloatKept] = useState('')
   const [note, setNote] = useState('')
   const [reopening, setReopening] = useState(null)
@@ -61,22 +68,30 @@ export default function CashUp() {
   // What the counting says, before the day is closed — so the person counting
   // sees the difference as they type rather than after they commit.
   const num = (v) => Number(v) || 0
+  const countedCash = drawerTotal(drawer)
+
   const live = {
-    cash: num(counted.cash) - num(floatKept) - (expected.cash_in_hand || 0),
+    cash: countedCash - num(floatKept) - (expected.cash_in_hand || 0),
     mobile_money: num(counted.mobile_money) - (expected.mobile_money || 0),
     card: num(counted.card) - (expected.card || 0),
   }
   live.total = live.cash + live.mobile_money + live.card
-  const anythingCounted = ['cash', 'mobile_money', 'card'].some((k) => counted[k] !== '')
+  const anythingCounted = countedCash > 0
+    || ['mobile_money', 'card'].some((k) => counted[k] !== '')
 
   const close = useMutation({
     mutationFn: () => closeDay({
       date,
       counted: {
-        cash: num(counted.cash),
+        cash: countedCash,
         mobile_money: num(counted.mobile_money),
         card: num(counted.card),
       },
+      // The breakdown behind the cash figure, so a disputed total can be
+      // checked a row at a time rather than recounted from nothing.
+      counted_notes: Object.entries(drawer)
+        .map(([denomination, count]) => ({ denomination: Number(denomination), count: Number(count) }))
+        .filter((r) => r.count > 0),
       float_kept: num(floatKept),
       note,
     }),
@@ -89,6 +104,7 @@ export default function CashUp() {
         { duration: 8000 }
       )
       setCounted({ cash: '', mobile_money: '', card: '' })
+      setDrawer({})
       setFloatKept('')
       setNote('')
       queryClient.invalidateQueries({ queryKey: ['cash-up-day'] })
@@ -200,6 +216,31 @@ export default function CashUp() {
                 </table>
               </div>
 
+              {/*
+                How the cash was counted, kept with the record. A total
+                disputed a week later is then checked a row at a time
+                instead of argued about.
+              */}
+              {closed.counted_notes?.length > 0 && (
+                <details className="mt-3 border border-gray-100 rounded-xl p-3">
+                  <summary className="text-xs font-bold text-gray-600 cursor-pointer">
+                    How the cash was counted
+                  </summary>
+                  <div className="mt-2 grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1">
+                    {closed.counted_notes.map((r) => (
+                      <div key={r.denomination} className="flex justify-between text-[12px]">
+                        <span className="font-bold text-gray-700">
+                          {r.denomination >= 1 ? `GH₵${r.denomination}` : `${Math.round(r.denomination * 100)}p`}
+                        </span>
+                        <span className="text-gray-500 font-semibold">
+                          × {r.count} = {formatCurrency(r.denomination * r.count)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+
               {closed.float_kept > 0 && (
                 <p className="text-xs text-gray-500 mt-2">
                   {formatCurrency(closed.float_kept)} left in the drawer as tomorrow's float.
@@ -222,10 +263,25 @@ export default function CashUp() {
                 What you counted
               </h2>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {TENDERS.map(([k, l]) => (
+              {/* Cash is counted, not typed — see DrawerCount. */}
+              <DrawerCount
+                counts={drawer}
+                onChange={setDrawer}
+                expected={(expected.cash_in_hand || 0) + num(floatKept)}
+              />
+
+              {/*
+                The other two are not counted by hand. Mobile money and
+                card are read off a phone and a terminal, which have
+                already done the adding up, so a denomination grid for
+                them would be ceremony.
+              */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {TENDERS.filter(([k]) => k !== 'cash').map(([k, l]) => (
                   <div key={k}>
-                    <label className="block text-xs font-semibold text-gray-600 mb-1">{l}</label>
+                    <label className="block text-xs font-semibold text-gray-600 mb-1">
+                      {l} <span className="font-normal text-gray-400">— from the statement</span>
+                    </label>
                     <input
                       type="number" step="0.01" min="0" value={counted[k]}
                       onChange={(e) => setCounted((p) => ({ ...p, [k]: e.target.value }))}

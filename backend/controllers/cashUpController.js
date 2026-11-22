@@ -139,7 +139,7 @@ const getCashUps = async (req, res) => {
  */
 const closeDay = async (req, res) => {
   try {
-    const { date, counted, float_kept, note } = req.body;
+    const { date, counted, counted_notes, float_kept, note } = req.body;
     const when = date ? new Date(date) : new Date();
     if (Number.isNaN(when.getTime())) {
       return res.status(400).json({ success: false, message: 'Bad date.' });
@@ -168,6 +168,21 @@ const closeDay = async (req, res) => {
         mobile_money: num(counted?.mobile_money),
         card: num(counted?.card),
       },
+      /**
+       * How the cash was arrived at, when the drawer was counted a
+       * denomination at a time. Stored as sent and never used to work
+       * out the total: the total is the counted figure above, and two
+       * figures that could disagree would be one too many.
+       */
+      counted_notes: Array.isArray(counted_notes)
+        ? counted_notes
+          .map((r) => ({
+            denomination: Number(r?.denomination),
+            count: Math.max(0, Math.floor(Number(r?.count) || 0)),
+          }))
+          .filter((r) => Number.isFinite(r.denomination) && r.denomination > 0 && r.count > 0)
+          .slice(0, 20)
+        : [],
       float_kept: num(float_kept),
       note,
       closed_by: req.user._id,
