@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
-import { FiPrinter, FiFileText, FiTag, FiSunset } from 'react-icons/fi'
+import { FiPrinter, FiFileText, FiTag, FiSunset, FiBookOpen } from 'react-icons/fi'
 import {
   getDailySalesReport, getSalesByUserReport, getTopProductsReport,
   getProfitLossReport, getDebtorsReport, getStockValuationReport, exportReportPdf
@@ -9,7 +9,7 @@ import {
 import { formatCurrency, formatDate, getRoleLevel } from '../utils/helpers'
 import useAuthStore from '../store/authStore'
 import PageHeader from '../components/PageHeader'
-import { getPriceList, getDayEndReport } from '../api/reports'
+import { getPriceList, getDayEndReport, getCatalogue } from '../api/reports'
 import { openPdfInNewTab } from '../utils/openPdf'
 import DateRangePicker from '../components/DateRangePicker'
 import Table from '../components/Table'
@@ -296,6 +296,7 @@ export default function Reports() {
   const [startDate, setStartDate] = useState(format(startOfMonth(new Date()), 'yyyy-MM-dd'))
   const [endDate, setEndDate] = useState(format(new Date(), 'yyyy-MM-dd'))
   const [priceListLoading, setPriceListLoading] = useState(false)
+  const [catalogueLoading, setCatalogueLoading] = useState(false)
 
   // The closing sheet. Its own date, defaulting to today, because it is run
   // at the end of a day rather than over the range the tabs are showing.
@@ -331,6 +332,21 @@ export default function Reports() {
     }
   }
 
+  /**
+   * The catalogue: the same prices as the list above, with the
+   * photographs. For sending to a customer rather than pinning up.
+   */
+  const handleCatalogue = async () => {
+    setCatalogueLoading(true)
+    try {
+      await openPdfInNewTab(() => getCatalogue(), 'catalogue.pdf')
+    } catch (err) {
+      toast.error(err.message)
+    } finally {
+      setCatalogueLoading(false)
+    }
+  }
+
   const tabComponents = [
     <DailySalesTab key="daily" startDate={startDate} endDate={endDate} />,
     <ByUserTab key="user" startDate={startDate} endDate={endDate} />,
@@ -348,6 +364,14 @@ export default function Reports() {
         action={
           <div className="flex gap-2">
           <RefreshButton keys={['daily-sales-report', 'sales-by-user-report', 'top-products-report', 'profit-loss-report']} />
+          <button
+            onClick={handleCatalogue}
+            disabled={catalogueLoading}
+            title="Photos and prices, grouped by department — to send to a customer"
+            className="flex items-center gap-1.5 px-4 py-2 border border-gray-200 hover:bg-gray-50 disabled:opacity-60 text-gray-700 rounded-xl font-bold text-sm transition-colors"
+          >
+            <FiBookOpen size={15} /> {catalogueLoading ? 'Building…' : 'Catalogue'}
+          </button>
           <button
             onClick={handlePriceList}
             disabled={priceListLoading}

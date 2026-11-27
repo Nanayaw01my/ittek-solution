@@ -4,7 +4,7 @@ const { authenticate } = require('../middleware/auth');
 const { requireLevel, requirePage } = require('../middleware/rbac');
 const {
   getDashboardStats,
-  getPriceList, getSalesTrend,
+  getPriceList, getCatalogue, getSalesTrend,
   getDailySales, getSalesByUser, getTopProducts, getProfitLoss,
   getDebtors, getStockValuation, getExpenseBreakdown, exportData, exportReportPdf,
   getDayEndReport,
@@ -24,6 +24,9 @@ router.get('/overview', authenticate, requireLevel(3),
 // Price list carries selling prices only — no cost or margin — so any signed-in
 // staff member can print one for a customer without needing admin rights.
 router.get('/price-list', authenticate, getPriceList);
+// The picture book for customers. Selling prices only, so anyone who may
+// stand at the till may produce one.
+router.get('/catalogue', authenticate, getCatalogue);
 
 // Super Admin (4) and CEO (3) only
 // Reading a report can be granted to an individual user by the CEO.

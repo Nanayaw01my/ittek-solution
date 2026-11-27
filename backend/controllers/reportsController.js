@@ -8,8 +8,14 @@ const WorkerPayment = require('../models/WorkerPayment');
 const Purchase = require('../models/Purchase');
 const Refund = require('../models/Refund');
 const Layaway = require('../models/Layaway');
-const { generateReport, generatePriceList, generateTableReport, generateDayEndReport } = require('../utils/pdfGenerator');
+const {
+  generateReport, generatePriceList, generateTableReport, generateDayEndReport,
+  generateCatalogue,
+} = require('../utils/pdfGenerator');
 const Settings = require('../models/Settings');
+const Category = require('../models/Category');
+const { ASPECTS, classify } = require('../config/aspects');
+const { DEFAULT_RETURNS_POLICY } = require('../config/receiptPolicy');
 const mongoose = require('mongoose');
 
 /**
@@ -1186,6 +1192,102 @@ const getPriceList = async (req, res) => {
 
 
 /**
+ * GET /api/reports/catalogue
+ *
+ * The picture book: every product the shop sells, with its photograph
+ * and its price, grouped by the side of the business.
+ *
+ * For a customer. It reads selling price only — cost price, margin and
+ * supplier are never fetched, so there is nothing here that could leak
+ * even if the file is forwarded on, which it will be.
+ *
+ * Query: ?aspect=solar|networking|electrical  ?in_stock_only=true
+ */
+const getCatalogue = async (req, res) => {
+  try {
+    const { aspect, in_stock_only } = req.query;
+
+    const filter = { is_active: true };
+    if (in_stock_only === 'true') filter.quantity = { $gt: 0 };
+
+    const [products, categories, settings] = await Promise.all([
+      Product.find(filter)
+        .select('name selling_price quantity image_url aspect category_id has_variants variants')
+        .sort({ name: 1 })
+        .lean(),
+      Category.find({}).select('name aspect').lean(),
+      Settings.findOne().lean(),
+    ]);
+    const catById = new Map(categories.map((c) => [String(c._id), c]));
+
+    /**
+     * A product with variants is sold as its variants, each at its own
+     * price, so each gets its own tile. The photograph is the parent's
+     * unless the variant carries one of its own.
+     */
+    const tilesOf = (p) => {
+      if (p.has_variants && p.variants?.length) {
+        return p.variants
+          .filter((v) => v.is_active !== false)
+          .map((v) => ({
+            name: `${p.name} — ${v.name}`,
+            price: v.selling_price,
+            image_url: v.image_url || p.image_url || '',
+            in_stock: Number(v.quantity) > 0,
+          }));
+      }
+      return [{
+        name: p.name,
+        price: p.selling_price,
+        image_url: p.image_url || '',
+        in_stock: Number(p.quantity) > 0,
+      }];
+    };
+
+    const buckets = new Map(ASPECTS.map((a) => [a.key, []]));
+    for (const p of products) {
+      const category = p.category_id ? catById.get(String(p.category_id)) : null;
+      const { aspect: key } = classify(p, category);
+      if (aspect && key !== aspect) continue;
+      buckets.get(key)?.push(...tilesOf(p));
+    }
+
+    /**
+     * "Unsorted" is dropped rather than printed. It is a bookkeeping
+     * bucket — the products the system could not place — and a customer
+     * opening a catalogue should not be shown a section that only means
+     * something to us. When the whole catalogue would otherwise be
+     * empty it is let through, because showing nothing is worse.
+     */
+    const named = ASPECTS
+      .filter((a) => a.key !== 'other')
+      .map((a) => ({ key: a.key, label: a.label, products: buckets.get(a.key) || [] }));
+    const anyNamed = named.some((g) => g.products.length);
+    const groups = anyNamed
+      ? named
+      : [{ key: 'other', label: 'Our products', products: buckets.get('other') || [] }];
+
+    const pdf = await generateCatalogue(groups, {
+      logoUrl: settings?.logo_url,
+      company: {
+        name: settings?.company_name,
+        address: settings?.company_address,
+        phone: settings?.company_phone,
+      },
+      policy: (settings?.returns_policy || '').trim() || DEFAULT_RETURNS_POLICY,
+    });
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline; filename="catalogue.pdf"');
+    return res.end(pdf);
+  } catch (err) {
+    console.error('Catalogue error:', err.message);
+    return res.status(500).json({ success: false, message: 'Server error generating the catalogue.' });
+  }
+};
+
+
+/**
  * GET /api/reports/day-end?date=YYYY-MM-DD
  *
  * The sheet printed at closing: every sale and every refund for one day, set
@@ -1292,6 +1394,7 @@ const getDayEndReport = async (req, res) => {
 module.exports = {
   exportReportPdf, getDayEndReport,
   getPriceList,
+  getCatalogue,
   getDashboardStats, getSalesTrend,
   getDailySales, getSalesByUser, getTopProducts, getProfitLoss,
   getDebtors, getStockValuation, getExpenseBreakdown, exportData,

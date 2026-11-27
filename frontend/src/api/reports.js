@@ -24,6 +24,13 @@ export const getDayEndReport = (date) =>
 export const getPriceList = (params) =>
   api.get('/reports/price-list', { params, responseType: 'blob' })
 
+/**
+ * The customer catalogue: photographs, names and selling prices,
+ * grouped by the side of the business. Safe to send on to a customer.
+ */
+export const getCatalogue = (params) =>
+  api.get('/reports/catalogue', { params, responseType: 'blob' })
+
 /** Products being sold too cheaply, judged on what was actually paid. */
 export const getMargins = (params) => api.get('/reports/margins', { params })
 /** What each person sold over a period. */

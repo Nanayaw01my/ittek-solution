@@ -2,9 +2,10 @@ import React, { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import toast from 'react-hot-toast'
-import { FiPlus, FiEdit2, FiTrash2, FiPackage, FiUpload, FiRefreshCw, FiCopy, FiZap, FiCrosshair, FiX, FiCheck, FiPrinter } from 'react-icons/fi'
+import { FiPlus, FiEdit2, FiTrash2, FiPackage, FiUpload, FiRefreshCw, FiCopy, FiZap, FiCrosshair, FiX, FiCheck, FiPrinter, FiBookOpen } from 'react-icons/fi'
 import { openPdfInNewTab } from '../utils/openPdf'
 import useBarcodeScanner from '../hooks/useBarcodeScanner'
+import { getCatalogue } from '../api/reports'
 import { getProducts, createProduct, updateProduct, deleteProduct, getCategories, getSuppliers, getProductSummary, generateBarcode, getProductByBarcode, commitStockCount, getBarcodeSheet, generateAllBarcodes, getProductLabels } from '../api/products'
 import { formatCurrency, getRoleLevel } from '../utils/helpers'
 import PageHeader from '../components/PageHeader'
@@ -647,6 +648,7 @@ export default function Products() {
   const [scanCode, setScanCode] = useState('')
   const [scanBusy, setScanBusy] = useState(false)
   const [sheetBusy, setSheetBusy] = useState(false)
+  const [catalogueBusy, setCatalogueBusy] = useState(false)
   const [showAutoBarcode, setShowAutoBarcode] = useState(false)
 
   /**
@@ -906,6 +908,27 @@ export default function Products() {
             >
               <FiRefreshCw size={16} className={isFetching ? 'animate-spin' : ''} />
               <span className="hidden sm:inline">Refresh</span>
+            </button>
+            {/* The picture book for customers. Selling prices only, so it
+                needs no extra rights — anybody who may see this page may
+                already see every price on it. */}
+            <button
+              onClick={async () => {
+                setCatalogueBusy(true)
+                try {
+                  await openPdfInNewTab(() => getCatalogue(), 'catalogue.pdf')
+                } catch (err) {
+                  toast.error(err.message || 'Could not build the catalogue')
+                } finally {
+                  setCatalogueBusy(false)
+                }
+              }}
+              disabled={catalogueBusy}
+              title="A catalogue with photos and prices, to send to a customer"
+              className="flex items-center gap-2 px-4 py-2 border border-gray-200 hover:bg-gray-50 disabled:opacity-60 text-gray-700 rounded-xl font-semibold text-sm transition-colors"
+            >
+              <FiBookOpen size={16} />
+              <span className="hidden sm:inline">{catalogueBusy ? 'Building…' : 'Catalogue'}</span>
             </button>
             {/* Importing creates products, so it follows the same rights as
                 adding one — an inventory-only user gets it too. */}

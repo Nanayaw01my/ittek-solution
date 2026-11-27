@@ -4364,8 +4364,274 @@ const generateEstimate = async (quote = {}, options = {}) => {
   });
 };
 
+/**
+ * The shop's catalogue, for a customer to look at.
+ *
+ * A price list answers "how much is it" for somebody who already knows
+ * what they want. A customer on WhatsApp asking "what do you have?"
+ * wants something else: to see the thing. So this is a picture book —
+ * a photograph, a name and a price, laid out two to a row, grouped by
+ * the side of the business so a solar customer is not scrolling past
+ * routers.
+ *
+ * Strictly customer-facing. Selling prices only: no cost price, no
+ * margin, no supplier, no stock count. The one stock fact it carries is
+ * "to order", on items at zero, because sending somebody a catalogue
+ * and then saying the item is finished wastes a trip.
+ *
+ * @param {Array} groups - [{ key, label, products: [{ name, price, image_url, in_stock }] }]
+ * @param {Object} options - { logoUrl, company, policy, note }
+ */
+const generateCatalogue = async (groups = [], options = {}) => {
+  const logoBuf = await fetchBuf(options.logoUrl || null);
+
+  /**
+   * The photographs, fetched before the document is opened.
+   *
+   * pdfkit draws synchronously, so every image has to be in hand before
+   * the first page is written. Fetched a few at a time rather than all
+   * at once: a catalogue of four hundred products would otherwise open
+   * four hundred sockets, and the host would be the one to suffer.
+   *
+   * A photograph that will not come is not an error. The tile falls back
+   * to the product's initial, and the catalogue still goes out.
+   */
+  const everyProduct = groups.flatMap((g) => g.products || []);
+  const wanted = [...new Set(everyProduct.map((p) => p.image_url).filter(Boolean))];
+  const images = new Map();
+  const BATCH = 6;
+  for (let i = 0; i < wanted.length; i += BATCH) {
+    const slice = wanted.slice(i, i + BATCH);
+    const bufs = await Promise.all(slice.map((u) => fetchBuf(u)));
+    slice.forEach((u, n) => { if (bufs[n]) images.set(u, bufs[n]); });
+  }
+
+  return new Promise((resolve, reject) => {
+    try {
+      const doc = new PDFDocument({ size: 'A4', margins: { top: 40, bottom: 45, left: 45, right: 45 } });
+      const chunks = [];
+      doc.on('data', (c) => chunks.push(c));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+
+      const ML = 45;
+      const W = 505;
+      const PAGE_BOTTOM = 842;
+      const ORANGE = '#e86b00';
+      const LGRAY = '#777777';
+
+      const company = options.company || {};
+      const companyName = company.name || 'DAN & DOR SOLAR COMPANY LIMITED';
+      const companyAddress = company.address || 'Bogoso, Western Region';
+      const companyPhone = company.phone || '+233 595413632';
+
+      const reset = () => doc.fillColor('#000000').strokeColor('#000000').lineWidth(1);
+      /**
+       * "GHC", not the cedi sign. Helvetica's built-in encoding has no
+       * ₵, and pdfkit quietly draws a Greek mu in its place — a
+       * catalogue pricing a battery at "GH µ 3,400" is worse than one
+       * that spells the currency out. The receipts do the same.
+       */
+      const cash = (n) => 'GHC ' + Number(n || 0).toLocaleString('en-GH', {
+        minimumFractionDigits: 2, maximumFractionDigits: 2,
+      });
+
+      /** Cut to fit rather than wrap, so a long name cannot push a tile out of line. */
+      const fit = (text, width, size) => {
+        let s = String(text ?? '');
+        doc.fontSize(size);
+        if (doc.widthOfString(s) <= width) return s;
+        while (s.length > 1 && doc.widthOfString(s + '…') > width) s = s.slice(0, -1);
+        return s + '…';
+      };
+
+      // ── the cover ───────────────────────────────────────────────────
+      attachWatermark(doc, logoBuf, { width: 330, opacity: 0.08 });
+
+      let y = 150;
+      if (logoBuf) {
+        try {
+          doc.image(logoBuf, (595 - 110) / 2, y, { fit: [110, 110], align: 'center' });
+          y += 125;
+        } catch { y += 10; }
+      }
+      doc.fontSize(24).font('Helvetica-Bold').fillColor('#111111')
+        .text(companyName, ML, y, { width: W, align: 'center' });
+      y += 42;
+      doc.moveTo(ML + 150, y).lineTo(ML + W - 150, y).lineWidth(2).strokeColor(ORANGE).stroke();
+      reset();
+      y += 20;
+      doc.fontSize(17).font('Helvetica-Bold').fillColor(ORANGE)
+        .text('PRODUCT CATALOGUE', ML, y, { width: W, align: 'center' });
+      y += 30;
+      doc.fontSize(10).font('Helvetica').fillColor('#555555')
+        .text([companyAddress, companyPhone && 'Tel: ' + companyPhone].filter(Boolean).join('   |   '),
+          ML, y, { width: W, align: 'center' });
+      y += 18;
+      doc.fontSize(9).fillColor(LGRAY)
+        .text(`${everyProduct.length} products  ·  prices as at ${new Date().toLocaleDateString('en-GB')}`,
+          ML, y, { width: W, align: 'center' });
+      y += 36;
+
+      // What is in it, so a customer can jump to their own section.
+      groups.filter((g) => (g.products || []).length).forEach((g) => {
+        doc.fontSize(10.5).font('Helvetica-Bold').fillColor('#111111')
+          .text(g.label, ML + 150, y, { width: 150, lineBreak: false });
+        doc.fontSize(10.5).font('Helvetica').fillColor(LGRAY)
+          .text(`${g.products.length}`, ML + 300, y, { width: 55, align: 'right', lineBreak: false });
+        y += 16;
+      });
+      reset();
+
+      doc.fontSize(8).font('Helvetica-Oblique').fillColor(LGRAY)
+        .text('Prices may change without notice. Ask in store to confirm before you buy.',
+          ML, PAGE_BOTTOM - 70, { width: W, align: 'center' });
+      reset();
+
+      // ── the tiles ───────────────────────────────────────────────────
+      const COLS = 2;
+      const GAP = 14;
+      const TILE_W = (W - GAP * (COLS - 1)) / COLS;
+      const IMG_H = 100;
+      const TILE_H = IMG_H + 60;
+      const TOP = 56;
+      const BOTTOM = PAGE_BOTTOM - 55;
+
+      let page = 0;
+      const newPage = () => {
+        // The watermark draws itself on every page: attachWatermark above
+        // registered a pageAdded handler, and calling it again here would
+        // stack a second handler on each page and print the mark twice.
+        doc.addPage();
+        page += 1;
+        doc.fontSize(8).font('Helvetica-Bold').fillColor(LGRAY)
+          .text(companyName, ML, 32, { width: W - 60, lineBreak: false });
+        doc.fontSize(8).font('Helvetica').fillColor(LGRAY)
+          .text(String(page), ML + W - 60, 32, { width: 60, align: 'right', lineBreak: false });
+        doc.moveTo(ML, 46).lineTo(ML + W, 46).lineWidth(0.5).strokeColor('#dddddd').stroke();
+        reset();
+        return TOP;
+      };
+
+      const drawTile = (p, x, ty) => {
+        doc.roundedRect(x, ty, TILE_W, TILE_H, 6).lineWidth(0.8).strokeColor('#e2e2e2').stroke();
+        reset();
+
+        const buf = p.image_url ? images.get(p.image_url) : null;
+        if (buf) {
+          try {
+            /**
+             * Fill the tile and crop, rather than letterbox.
+             *
+             * Product photographs arrive at every shape — a phone shot
+             * in portrait, a supplier's square render — and a row of
+             * tiles with different amounts of white in them reads as a
+             * mistake. So the image is scaled to cover the window and
+             * the overflow is clipped away, centred.
+             */
+            const img = doc.openImage(buf);
+            const box = TILE_W - 2;
+            const scale = Math.max(box / img.width, IMG_H / img.height);
+            const dw = img.width * scale;
+            const dh = img.height * scale;
+            doc.save().roundedRect(x + 1, ty + 1, box, IMG_H, 6).clip();
+            doc.image(buf, x + 1 - (dw - box) / 2, ty + 1 - (dh - IMG_H) / 2,
+              { width: dw, height: dh });
+            doc.restore();
+          } catch { /* fall through to the placeholder below */ }
+        }
+        if (!buf) {
+          doc.roundedRect(x + 1, ty + 1, TILE_W - 2, IMG_H, 6).fill('#faf5f0');
+          doc.fontSize(34).font('Helvetica-Bold').fillColor('#e9d8c6')
+            .text(String(p.name || '?').trim().charAt(0).toUpperCase(),
+              x + 1, ty + IMG_H / 2 - 22, { width: TILE_W - 2, align: 'center' });
+          reset();
+        }
+
+        let ny = ty + IMG_H + 8;
+        doc.fontSize(8.5).font('Helvetica-Bold').fillColor('#111111')
+          .text(fit(p.name, TILE_W - 16, 8.5), x + 8, ny, { width: TILE_W - 16, lineBreak: false });
+        ny += 13;
+        doc.fontSize(12).font('Helvetica-Bold').fillColor(ORANGE)
+          .text(cash(p.price), x + 8, ny, { width: TILE_W - 16, lineBreak: false });
+
+        // Only ever said when it is "to order" — a catalogue is not a
+        // stock report, and a customer does not need our shelf counts.
+        if (!p.in_stock) {
+          doc.fontSize(7).font('Helvetica-Bold').fillColor('#9a6700')
+            .text('TO ORDER', x + 8, ny + 17, { width: TILE_W - 16, lineBreak: false });
+        }
+        reset();
+      };
+
+      let ty = 0;
+      let col = 0;
+      let started = false;
+
+      groups.filter((g) => (g.products || []).length).forEach((g) => {
+        // Each side of the business starts its own page: a customer sent
+        // this for panels should find the panels together.
+        ty = newPage();
+        started = true;
+        col = 0;
+
+        doc.fontSize(14).font('Helvetica-Bold').fillColor(ORANGE)
+          .text(g.label.toUpperCase(), ML, ty, { width: W });
+        doc.moveTo(ML, ty + 20).lineTo(ML + 54, ty + 20).lineWidth(2.5).strokeColor(ORANGE).stroke();
+        reset();
+        ty += 32;
+
+        g.products.forEach((p) => {
+          if (ty + TILE_H > BOTTOM) { ty = newPage(); col = 0; }
+          drawTile(p, ML + col * (TILE_W + GAP), ty);
+          col += 1;
+          if (col === COLS) { col = 0; ty += TILE_H + GAP; }
+        });
+      });
+
+      if (!started) {
+        ty = newPage();
+        doc.fontSize(12).font('Helvetica').fillColor(LGRAY)
+          .text('No products to show.', ML, ty + 40, { width: W, align: 'center' });
+        reset();
+      }
+
+      // ── how to buy, on the last page ────────────────────────────────
+      const policy = options.policy || '';
+      const footY = PAGE_BOTTOM - 48;
+
+      /**
+       * Make room before writing it.
+       *
+       * Letting pdfkit run off the bottom and add the page itself fires
+       * the watermark handler in the middle of the sentence, and the
+       * footer comes out in the watermark's 52pt — which is how this
+       * was first shipped and immediately caught.
+       */
+      if (ty + TILE_H + 24 > footY) newPage();
+
+      doc.moveTo(ML, footY).lineTo(ML + W, footY).lineWidth(0.5).strokeColor('#dddddd').stroke();
+      reset();
+      doc.fontSize(7.5).font('Helvetica').fillColor(LGRAY)
+        .text(policy
+          ? `${companyPhone ? 'To order, call ' + companyPhone + '.  ' : ''}${policy}`
+          : `${companyPhone ? 'To order, call ' + companyPhone + '.' : ''}`,
+          ML, footY + 7,
+          // Boxed, so a long policy is cut rather than spilling onto a
+          // page of its own — and onto the watermark's type size with it.
+          { width: W, height: 32, align: 'center', ellipsis: true });
+      reset();
+
+      doc.end();
+    } catch (err) {
+      reject(err);
+    }
+  });
+};
+
 module.exports = {
   generateEstimate,
+  generateCatalogue,
   generateStarlinkFlyer,
   generateBarcodeSheet,
   generateExchangeNote,
