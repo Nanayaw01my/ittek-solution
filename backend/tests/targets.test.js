@@ -115,10 +115,16 @@ test('targets are for the three roles the shop named, and not the COO', () => {
    * handler and removes a check in the same change.
    */
   const src = fs.readFileSync(path.join(B, 'controllers/targetsController.js'), 'utf8');
-  for (const fn of ['listTargets', 'setTarget', 'syncTargets']) {
+  for (const [fn, check] of [
+    // Reading asks which departments are yours; writing asks whether
+    // you may write at all. Both are a check; they are not the same one.
+    ['listTargets', 'targetsVisibleTo(req.user)'],
+    ['setTarget', 'maySetTargets(req.user.role)'],
+    ['syncTargets', 'maySetTargets(req.user.role)'],
+  ]) {
     const body = src.slice(src.indexOf(`const ${fn} = async`));
-    const head = body.slice(0, 400);
-    assert.ok(head.includes('maySeeTargets(req.user.role)'), `${fn} does not check who is asking`);
+    const head = body.slice(0, 700);
+    assert.ok(head.includes(check), `${fn} does not check who is asking`);
   }
 });
 
@@ -152,4 +158,92 @@ test('every department the shop sells is targetable, except Unsorted', () => {
     && DEPT_KEYS.includes('electrical'));
   assert.ok(!DEPT_KEYS.includes('other'),
     'Unsorted is where the guesser puts what it could not place — not a department anybody is given a goal');
+});
+
+test('a head of department sees the targets they are measured by, and only those', () => {
+  /**
+   * Somebody told to reach GH₵70,000 who cannot see how far along they
+   * are is being asked to aim in the dark. What they must not see is
+   * the other departments' figures — this is their own scoreboard, not
+   * the shop's.
+   */
+  const { targetsVisibleTo } = require('../config/targets');
+
+  assert.deepEqual(
+    targetsVisibleTo({ role: 'Head of Department', departments: ['solar'] }),
+    ['solar']
+  );
+  assert.deepEqual(
+    targetsVisibleTo({ role: 'Head of Department', departments: ['solar', 'electrical'] }),
+    ['solar', 'electrical'],
+    'a head of two departments sees both — a small shop runs them that way'
+  );
+  assert.deepEqual(
+    targetsVisibleTo({ role: 'Head of Department', departments: ['SOLAR', ' networking '] }),
+    ['solar', 'networking'],
+    'however it was typed onto their account'
+  );
+  assert.deepEqual(
+    targetsVisibleTo({ role: 'Head of Department', departments: ['catering'] }),
+    [],
+    'a department that is not one of the shop’s is not a department'
+  );
+});
+
+test('an empty list and a refusal are different answers', () => {
+  /**
+   * A head who runs nothing yet has a missing setting on their account.
+   * Refusing them would read as a permission problem and send them to
+   * the wrong person; showing every department would be worse.
+   */
+  const { targetsVisibleTo } = require('../config/targets');
+
+  assert.deepEqual(targetsVisibleTo({ role: 'Head of Department', departments: [] }), [],
+    'nothing to show');
+  assert.equal(targetsVisibleTo({ role: 'Sales' }), null, 'no business here at all');
+  assert.equal(targetsVisibleTo({ role: 'Manager' }), null);
+  assert.equal(targetsVisibleTo({}), null);
+
+  const controller = fs.readFileSync(path.join(B, 'controllers/targetsController.js'), 'utf8');
+  assert.ok(controller.includes('if (mine === null)'),
+    'only null is refused — an empty list must reach the screen');
+  assert.ok(controller.includes('no_departments: mine.length === 0'),
+    'and the screen is told which of the two it is');
+});
+
+test('a head of department cannot set a target or pull figures in', () => {
+  /**
+   * They are the person being measured. A screen that offered them the
+   * figure to type would be offering them a refusal, and a scoreboard
+   * the player can edit is not a scoreboard.
+   */
+  const { maySetTargets, maySeeTargets } = require('../config/targets');
+  assert.equal(maySetTargets('Head of Department'), false);
+  assert.equal(maySeeTargets('Head of Department'), false);
+  for (const r of ['CEO', 'Managing Director', 'Super Admin']) {
+    assert.equal(maySetTargets(r), true, r);
+  }
+
+  const page = fs.readFileSync(
+    path.join(B, '..', 'frontend/src/pages/Targets.jsx'), 'utf8');
+  assert.ok(page.includes('{!editing && maySet && ('), 'the Set button is hidden from them');
+  assert.ok(page.includes('action={data?.may_set !== false &&'), 'and so is Sync now');
+});
+
+test('a head of department can actually reach the screen', () => {
+  /**
+   * They are governed by an allowlist rather than a level, so being
+   * named in the rule is not enough: the request would be stopped
+   * before the controller ran, and the page would sit in their menu
+   * and refuse them.
+   */
+  const auth = require('../middleware/auth');
+  assert.ok(auth.HEAD_OF_DEPARTMENT_ALLOWED.includes('/api/targets'));
+
+  const layout = fs.readFileSync(
+    path.join(B, '..', 'frontend/src/components/Layout.jsx'), 'utf8');
+  const hod = layout.slice(layout.indexOf('HEAD_OF_DEPARTMENT_PAGES'), layout.indexOf('MANAGING_DIRECTOR_PAGES'));
+  assert.ok(hod.includes("'/targets'"), 'the screen must be in their list of pages');
+  assert.ok(layout.includes("roles: [...TARGET_ROLES, 'Head of Department']"),
+    'and the menu item must admit them');
 });

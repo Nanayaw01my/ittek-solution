@@ -45,7 +45,7 @@ const BAR = {
   unreported: 'bg-gray-300',
 }
 
-function Row({ row, onSave, saving }) {
+function Row({ row, onSave, saving, maySet }) {
   const [editing, setEditing] = useState(false)
   const [amount, setAmount] = useState(row.target_amount ?? '')
 
@@ -110,7 +110,7 @@ function Row({ row, onSave, saving }) {
             </p>
           )}
         </div>
-        {!editing && (
+        {!editing && maySet && (
           <button onClick={() => setEditing(true)}
                   className="px-3 py-2 rounded-xl font-bold border-2 border-gray-300 text-sm
                              flex items-center gap-1.5 shrink-0">
@@ -230,8 +230,11 @@ export default function Targets() {
 
   return (
     <div className="p-4 sm:p-6 max-w-3xl mx-auto">
-      <PageHeader title="Targets" subtitle="What each side of the business is aiming for"
-        action={(
+      <PageHeader title="Targets"
+        subtitle={data?.may_set === false
+          ? 'What your department is aiming for this month'
+          : 'What each side of the business is aiming for'}
+        action={data?.may_set !== false && (
           <button onClick={() => sync.mutate()} disabled={sync.isPending}
                   className="px-4 py-2.5 rounded-xl font-black bg-orange-500 text-white
                              flex items-center gap-2 disabled:opacity-60">
@@ -335,7 +338,21 @@ export default function Targets() {
       ) : rows.length === 0 ? (
         <div className="text-center py-16">
           <FiTarget size={44} className="mx-auto text-gray-300" />
-          <p className="font-black text-gray-700 mt-3">No departments to show.</p>
+          {/*
+            A head of department with nothing assigned yet. Saying which
+            of the two it is turns "no targets" into something somebody
+            can act on, and the action is not theirs.
+          */}
+          <p className="font-black text-gray-700 mt-3">
+            {data?.no_departments
+              ? 'No department is set on your account yet.'
+              : 'No departments to show.'}
+          </p>
+          {data?.no_departments && (
+            <p className="text-sm font-semibold text-gray-500 mt-1">
+              Ask the CEO to set which side of the business you run.
+            </p>
+          )}
         </div>
       ) : (
         <div className="space-y-3">
@@ -344,6 +361,7 @@ export default function Targets() {
               the person still has to correct. */}
           {rows.map((row) => (
             <Row key={row.department} row={row} saving={save.isPending}
+                 maySet={data?.may_set !== false}
                  onSave={(payload, done) => save.mutate(payload, { onSuccess: done })} />
           ))}
         </div>

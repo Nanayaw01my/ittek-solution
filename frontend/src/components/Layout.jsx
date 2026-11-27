@@ -36,7 +36,7 @@ export const FIELD_AGENT_PAGES = [
 export const HEAD_OF_DEPARTMENT_PAGES = [
   // The wall board: customer-safe whoever opens it.
   '/signage',
-  '/my-department', '/stock-requests', '/damaged-goods', '/field-dispatch',
+  '/my-department', '/targets', '/stock-requests', '/damaged-goods', '/field-dispatch',
   '/pos', '/my-week', '/notifications', '/meetings',
 ]
 
@@ -164,7 +164,14 @@ const NAV_ITEMS = [
    * roles rather than a level, because level 3 would include the COO
    * and the shop named three people.
    */
-  { to: '/targets', label: 'Targets', icon: FiTarget, minLevel: 3, roles: TARGET_ROLES, section: 'selling' },
+  /**
+   * What each side of the business is aiming for. Named roles rather
+   * than a level, because level 3 would include the COO and the shop
+   * named three people — plus the heads of department, who see the
+   * targets they are themselves measured by.
+   */
+  { to: '/targets', label: 'Targets', icon: FiTarget, minLevel: 3,
+    roles: [...TARGET_ROLES, 'Head of Department'], section: 'selling' },
   { to: '/dashboard', label: 'Dashboard', icon: FiHome, minLevel: 1, section: 'selling' },
   { to: '/expenses', label: 'Expenses', icon: FiDollarSign, minLevel: 1, section: 'money' },
   // Everybody's own week, on a sheet they can print.

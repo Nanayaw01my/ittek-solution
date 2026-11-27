@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const Target = require('../models/Target');
 const { ASPECTS } = require('../config/aspects');
-const { maySeeTargets } = require('../config/targets');
+const { maySeeTargets, maySetTargets, targetsVisibleTo } = require('../config/targets');
 
 /**
  * What each side of the business is aiming for this month, and how far
@@ -52,8 +52,21 @@ const forScreen = (row) => ({
  */
 const listTargets = async (req, res) => {
   try {
-    if (!maySeeTargets(req.user.role)) {
-      return res.status(403).json({ success: false, message: 'Targets are for the CEO, the MD and the Super Admin.' });
+    /**
+     * Which departments this person may see.
+     *
+     * null is "no business here at all"; an empty list is a head of
+     * department who runs nothing yet, and gets an empty screen rather
+     * than a refusal — the difference matters, because one of those is
+     * a permission problem and the other is a missing setting on their
+     * account.
+     */
+    const mine = targetsVisibleTo(req.user);
+    if (mine === null) {
+      return res.status(403).json({
+        success: false,
+        message: 'Targets are for the owners and the heads of department.',
+      });
     }
 
     const now = new Date();
@@ -72,7 +85,7 @@ const listTargets = async (req, res) => {
     ]);
     const byDept = new Map(rows.map((r) => [r.department, r]));
 
-    const targets = DEPT_KEYS.map((key) => {
+    const targets = mine.map((key) => {
       const row = byDept.get(key) || null;
       const money = earned.get(key) || { revenue: 0, refunded: 0, net: 0, pieces: 0, sales: 0 };
       const goal = row?.target_amount ?? null;
@@ -138,7 +151,16 @@ const listTargets = async (req, res) => {
         month,
         month_label: `${monthName(month)} ${year}`,
         targets,
-        departments: DEPARTMENTS,
+        departments: DEPARTMENTS.filter((d) => mine.includes(d.key)),
+        /**
+         * Whether to draw the Set button and the Sync button at all.
+         * A head of department is measured by these figures; they do
+         * not get to set them, and a button the server refuses is a
+         * dead end.
+         */
+        may_set: maySetTargets(req.user.role),
+        /** An account with no department on it yet, rather than no targets. */
+        no_departments: mine.length === 0,
         /**
          * Installations booked this month, as a count for the whole
          * shop. A count because an installation record carries no
@@ -161,8 +183,11 @@ const listTargets = async (req, res) => {
  */
 const setTarget = async (req, res) => {
   try {
-    if (!maySeeTargets(req.user.role)) {
-      return res.status(403).json({ success: false, message: 'Targets are for the CEO, the MD and the Super Admin.' });
+    if (!maySetTargets(req.user.role)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only the CEO, the MD and the Super Admin set targets.',
+      });
     }
 
     const parsed = readTarget(req.body);
@@ -392,8 +417,11 @@ const pushTarget = async (req, res) => {
  */
 const syncTargets = async (req, res) => {
   try {
-    if (!maySeeTargets(req.user.role)) {
-      return res.status(403).json({ success: false, message: 'Targets are for the CEO, the MD and the Super Admin.' });
+    if (!maySetTargets(req.user.role)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only the CEO, the MD and the Super Admin bring in figures.',
+      });
     }
     const { syncFromPhoneApp } = require('../utils/phoneAppSync');
     const report = await syncFromPhoneApp({ by: 'Phone system' });

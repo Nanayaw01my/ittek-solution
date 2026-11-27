@@ -91,6 +91,9 @@ const HEAD_OF_DEPARTMENT_ALLOWED = [
   '/api/auth',
   '/api/departments',     // their own stock, and sorting into it
   '/api/products',        // the picker inside a stock request
+  // What their department is aiming for, and how far along it is. They
+  // are the person being measured; they do not set the figure.
+  '/api/targets',
   '/api/stock-requests',  // asking for more of what they run
   '/api/dispatches',      // when they also carry a sheet
   '/api/damaged-goods',   // breakages in their own stock

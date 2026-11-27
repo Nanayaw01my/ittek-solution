@@ -160,6 +160,17 @@ export const OWNER_ROLES = ['CEO', 'COO', 'Managing Director', 'Super Admin']
  */
 export const TARGET_ROLES = ['CEO', 'Managing Director', 'Super Admin']
 export const maySeeTargets = (role) => TARGET_ROLES.includes(role)
+
+/**
+ * Who may open the Targets screen at all.
+ *
+ * The three above see every department. A head of department sees the
+ * ones they run — somebody told to reach GH₵70,000 who cannot see how
+ * far along they are is being asked to aim in the dark. What they
+ * cannot do is set the figure, which the server refuses and the screen
+ * therefore does not offer.
+ */
+export const mayOpenTargets = (role) => maySeeTargets(role) || role === 'Head of Department'
 export const isOwner = (role) => OWNER_ROLES.includes(role)
 
 /**
