@@ -6,6 +6,8 @@ const Category = require('../models/Category');
 const Refund = require('../models/Refund');
 const Budget = require('../models/Budget');
 const { EXPENSE_CATEGORIES } = require('../config/expenseCategories');
+const Target = require('../models/Target');
+const { PHONE_DEPARTMENT } = require('../utils/phoneAppSync');
 
 /** Cedis, to the pesewa. Floating point adds up to 0.30000000000000004. */
 const money = (n) => Number((Number(n) || 0).toFixed(2));
@@ -325,6 +327,56 @@ const setBudget = async (req, res) => {
 };
 
 /**
+ * What the phone side of the business took, for the months a range
+ * touches.
+ *
+ * The phones are sold on dandorsolar.site and their money never passes
+ * through this till, so there is nothing here to add up — the figure is
+ * reported to us and stored against the month by the Targets sync. This
+ * reads what the sync last brought back rather than calling that system
+ * on every page load, so a dashboard still opens when it is down.
+ *
+ * It is money RECEIVED: down payments and the weekly payments that
+ * follow, never the value of handsets signed for.
+ *
+ * TWO THINGS THIS IS NOT, both of them deliberate and both of them said
+ * on the screen as well as here:
+ *
+ *  - it is NOT part of sales. The shop's daily sales, the sales tile,
+ *    the cash-up and every per-line figure are the till's own and are
+ *    untouched by it.
+ *  - no cost price comes across from that system, so it is counted into
+ *    profit in full. That flatters profit by whatever the handsets cost,
+ *    and it will keep doing so until the phone app can send a cost.
+ *    The shop asked for it this way.
+ */
+const phoneIncomeFor = async (start, end) => {
+  const months = monthsBetween(start, end);
+
+  const rows = await Target.find({
+    department: PHONE_DEPARTMENT,
+    $or: months.map((m) => ({ year: m.year, month: m.month })),
+    external_amount: { $ne: null },
+  }).select('year month external_amount external_set_at').lean();
+
+  const amount = money(rows.reduce((s, r) => s + (Number(r.external_amount) || 0), 0));
+  const reported = rows
+    .map((r) => r.external_set_at)
+    .filter(Boolean)
+    .sort((a, b) => new Date(b) - new Date(a))[0] || null;
+
+  return {
+    amount,
+    /** Which of the months in the range the other system has reported.
+     *  A month missing is a month nobody has synced, not a month of no
+     *  trade, and the screen says which. */
+    months_reported: rows.length,
+    months_in_range: months.length,
+    last_reported: reported,
+  };
+};
+
+/**
  * GET /api/financial/executive?startDate=&endDate=
  *
  * The one screen an owner should be able to decide from.
@@ -401,6 +453,7 @@ const getExecutive = async (req, res) => {
 
     const [
       current, previous, perProduct, expenseRows, debts, refunds, stock, cashMonths, budgets,
+      phone, prevPhone,
     ] = await Promise.all([
       salesIn(start, end),
       salesIn(prevStart, prevEnd),
@@ -478,6 +531,8 @@ const getExecutive = async (req, res) => {
         return out;
       })(),
       budgetVsActual(start, end),
+      phoneIncomeFor(start, end),
+      phoneIncomeFor(prevStart, prevEnd),
     ]);
 
     // ── the rows, named by category ──────────────────────────────────
@@ -553,13 +608,35 @@ const getExecutive = async (req, res) => {
     // ── the headline ─────────────────────────────────────────────────
     const revenue = money(current[0]?.revenue || 0);
     const cogs = money(current[0]?.cogs || 0);
-    const grossProfit = money(revenue - cogs);
-    const margin = revenue > 0 ? Number(((grossProfit / revenue) * 100).toFixed(1)) : 0;
+
+    /**
+     * The till's own gross profit. Kept separate from the total because
+     * the margin is worked out on it: the phone money has no cost and
+     * no sales line, and dividing it into the shop's turnover would
+     * invent a margin out of two unrelated numbers.
+     */
+    const shopGross = money(revenue - cogs);
+    const margin = revenue > 0 ? Number(((shopGross / revenue) * 100).toFixed(1)) : 0;
+
+    /**
+     * Profit, with the phone side of the business in it.
+     *
+     * The shop asked for the phone takings to count towards profit but
+     * never towards sales, and that is what this does: `revenue` above
+     * is the till alone, and every per-line and daily-sales figure on
+     * this screen and elsewhere is untouched.
+     *
+     * The phone money is added in full because that system sends no
+     * cost price. Until it can, profit is overstated by whatever the
+     * handsets cost, and the screen says so beside the figure rather
+     * than leaving somebody to work it out.
+     */
+    const grossProfit = money(shopGross + phone.amount);
 
     const prevRevenue = money(previous[0]?.revenue || 0);
     const prevCogs = money(previous[0]?.cogs || 0);
-    const prevGross = money(prevRevenue - prevCogs);
-    const prevMargin = prevRevenue > 0 ? (prevGross / prevRevenue) * 100 : 0;
+    const prevGross = money((prevRevenue - prevCogs) + prevPhone.amount);
+    const prevMargin = prevRevenue > 0 ? ((prevRevenue - prevCogs) / prevRevenue) * 100 : 0;
 
     /**
      * Growth against nothing is not growth. A period with no sales
@@ -580,6 +657,13 @@ const getExecutive = async (req, res) => {
         headline: {
           revenue,
           gross_profit: grossProfit,
+          /** The till's own, before the phone money is added. */
+          shop_gross_profit: shopGross,
+          /**
+           * The phone side of the business: money received on
+           * dandorsolar.site, counted into profit and never into sales.
+           */
+          phone,
           margin,
           expenses,
           net_profit: money(grossProfit - expenses),

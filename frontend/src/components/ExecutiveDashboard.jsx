@@ -7,7 +7,7 @@ import {
 import {
   FiShoppingCart, FiDollarSign, FiTrendingUp, FiPieChart,
   FiCreditCard, FiAlertTriangle, FiRotateCcw, FiPackage,
-  FiArrowUp, FiArrowDown, FiCheckCircle, FiEye, FiActivity, FiEdit2,
+  FiArrowUp, FiArrowDown, FiCheckCircle, FiEye, FiActivity, FiEdit2, FiSmartphone,
 } from 'react-icons/fi'
 import BudgetSheet from './BudgetSheet'
 import { formatCurrency } from '../utils/helpers'
@@ -183,6 +183,54 @@ function Panel({ title, children, className = '' }) {
  * than hidden: that is the line somebody forgot to plan for, and it is
  * the most useful row on the panel.
  */
+
+/**
+ * The phone side of the business, said out loud.
+ *
+ * It is counted into profit and never into sales, and no cost price
+ * comes across from the system that reports it — so profit carries the
+ * whole of it. Both facts are printed here rather than left in a commit
+ * message, because in six months somebody will be looking at this
+ * screen wondering why profit does not tie back to the till.
+ */
+function PhoneIncome({ phone }) {
+  if (!phone || phone.amount <= 0) return null
+
+  const missing = Math.max(0, (phone.months_in_range || 0) - (phone.months_reported || 0))
+
+  return (
+    <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+      <div className="w-11 h-11 rounded-full bg-indigo-600 grid place-items-center shrink-0">
+        <FiSmartphone size={19} className="text-white" />
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="text-[11px] font-bold text-indigo-700 uppercase tracking-wide">
+          Phone business — money received
+        </p>
+        <p className="text-[19px] font-black text-indigo-950 leading-tight">
+          {formatCurrency(phone.amount)}
+        </p>
+        <p className="text-[12px] font-semibold text-indigo-800/80">
+          Down payments and weekly payments taken on the phone system. Counted
+          in the profit above, never in sales — the sales figures are the
+          till&rsquo;s own.
+        </p>
+      </div>
+      <div className="sm:max-w-[290px] text-[11.5px] font-semibold text-indigo-900/70 sm:border-l sm:border-indigo-200 sm:pl-3">
+        <p>
+          That system sends no cost price, so this is counted in full. Profit is
+          higher than it truly is by whatever the handsets cost.
+        </p>
+        {missing > 0 && (
+          <p className="text-amber-700 font-bold mt-1">
+            {missing} of {phone.months_in_range} months not yet reported.
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function BudgetPanel({ budgets, maySet, onEdit }) {
   const rows = budgets?.rows || []
   const nothingSet = !budgets?.any
@@ -296,6 +344,7 @@ export default function ExecutiveDashboard({ data, loading, asOfLabel, maySetBud
   const months = d.months || []
   const spend = d.expenses_by_category || []
   const budgets = d.budgets || { rows: [], any: false }
+  const phone = h.phone || { amount: 0, months_reported: 0, months_in_range: 0 }
 
   /** Only headings with a budget belong on the comparison chart —
    *  a bar against no bar is a bar with nothing to say. */
@@ -339,13 +388,19 @@ export default function ExecutiveDashboard({ data, loading, asOfLabel, maySetBud
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <Tile icon={FiShoppingCart} tint="bg-blue-600" label="Sales"
               value={formatCurrency(h.revenue || 0)}
-              sub={`${h.transactions || 0} sales`} delta={h.deltas?.revenue} deltaGood="up" />
+              sub={`${h.transactions || 0} sales — the till only`}
+              delta={h.deltas?.revenue} deltaGood="up" />
         <Tile icon={FiDollarSign} tint="bg-green-600" label="Gross profit"
               value={formatCurrency(h.gross_profit || 0)}
-              sub="After cost of goods" delta={h.deltas?.gross_profit} deltaGood="up" />
-        <Tile icon={FiTrendingUp} tint="bg-emerald-600" label="Margin"
+              sub={phone.amount > 0
+                ? `Shop ${formatCurrency(h.shop_gross_profit || 0)} + phones`
+                : 'After cost of goods'}
+              delta={h.deltas?.gross_profit} deltaGood="up" />
+        {/* The shop's own margin. The phone money has no cost and no
+            sales line, so dividing it in would invent a figure. */}
+        <Tile icon={FiTrendingUp} tint="bg-emerald-600" label="Margin (shop)"
               value={`${h.margin ?? 0}%`}
-              sub="Gross, on sales"
+              sub="Gross, on till sales"
               delta={h.deltas?.margin} deltaGood="up" />
         <Tile icon={FiPieChart} tint="bg-purple-600" label="Net profit"
               value={formatCurrency(h.net_profit || 0)}
@@ -364,6 +419,9 @@ export default function ExecutiveDashboard({ data, loading, asOfLabel, maySetBud
               value={formatCurrency(h.stock?.cost_value || 0)}
               sub={`${formatCurrency(h.stock?.retail_value || 0)} at retail`} />
       </div>
+
+      {/* ── the phone side of the business ─────────────────────────── */}
+      <PhoneIncome phone={phone} />
 
       {/* ── what needs a decision ─────────────────────────────────── */}
       <div>
@@ -477,12 +535,23 @@ export default function ExecutiveDashboard({ data, loading, asOfLabel, maySetBud
               ['Cost of goods sold', formatCurrency((h.revenue || 0) - (h.gross_profit || 0)), ''],
               ['Expenses', formatCurrency(h.expenses || 0), ''],
               ['Refunds', formatCurrency(h.refunds?.amount || 0), ''],
+              ...(phone.amount > 0
+                ? [['Phone business received', formatCurrency(phone.amount), '']]
+                : []),
             ].map(([k, v]) => (
               <div key={k} className="flex justify-between border-b border-gray-100 pb-1.5">
                 <dt className="text-gray-600 font-semibold">{k}</dt>
                 <dd className="tabular-nums font-bold text-gray-800">{v}</dd>
               </div>
             ))}
+            {phone.amount > 0 && (
+              <div className="flex justify-between">
+                <dt className="text-gray-600 font-semibold">Shop gross profit</dt>
+                <dd className="tabular-nums font-bold text-gray-800">
+                  {formatCurrency(h.shop_gross_profit || 0)}
+                </dd>
+              </div>
+            )}
             <div className="flex justify-between pt-1">
               <dt className="font-black text-gray-900">Gross profit</dt>
               <dd className="tabular-nums font-black text-green-700">{formatCurrency(h.gross_profit || 0)}</dd>
@@ -495,9 +564,15 @@ export default function ExecutiveDashboard({ data, loading, asOfLabel, maySetBud
               </dd>
             </div>
             <div className="flex justify-between">
-              <dt className="font-black text-gray-900">Margin</dt>
+              <dt className="font-black text-gray-900">Margin (shop)</dt>
               <dd className="tabular-nums font-black text-gray-900">{h.margin ?? 0}%</dd>
             </div>
+            {phone.amount > 0 && (
+              <p className="text-[11.5px] font-semibold text-gray-400 pt-1">
+                Gross and net profit include the phone business. Sales and
+                margin are the till&rsquo;s alone.
+              </p>
+            )}
           </dl>
 
           {/* Where to go and do something about it. */}
