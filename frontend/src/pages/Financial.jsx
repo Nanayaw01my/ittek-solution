@@ -11,6 +11,8 @@ import DateRangePicker from '../components/DateRangePicker'
 import StatCard from '../components/StatCard'
 import { format, startOfMonth } from 'date-fns'
 import RefreshButton from '../components/RefreshButton'
+import useAuthStore from '../store/authStore'
+import { getRoleLevel } from '../utils/helpers'
 
 /**
  * Dashboard first, deliberately.
@@ -158,6 +160,7 @@ function CashFlowTab({ startDate, endDate }) {
 }
 
 export default function Financial() {
+  const { user } = useAuthStore()
   const [activeTab, setActiveTab] = useState(0)
   const [startDate, setStartDate] = useState(format(startOfMonth(new Date()), 'yyyy-MM-dd'))
   const [endDate, setEndDate] = useState(format(new Date(), 'yyyy-MM-dd'))
@@ -178,6 +181,11 @@ export default function Financial() {
       data={execData}
       loading={execLoading}
       asOfLabel={format(new Date(endDate), 'd MMMM yyyy')}
+      /* Budgets are set a month at a time, and the month meant is the
+         one the chosen range ends in. */
+      maySetBudgets={getRoleLevel(user?.role) >= 3}
+      budgetYear={new Date(endDate).getFullYear()}
+      budgetMonth={new Date(endDate).getMonth() + 1}
     />,
     <OverviewTab key="overview" data={overviewData} loading={overviewLoading} />,
     <PLTab key="pl" data={overviewData} loading={overviewLoading} />,

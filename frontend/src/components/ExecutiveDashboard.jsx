@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid,
@@ -7,8 +7,9 @@ import {
 import {
   FiShoppingCart, FiDollarSign, FiTrendingUp, FiPieChart,
   FiCreditCard, FiAlertTriangle, FiRotateCcw, FiPackage,
-  FiArrowUp, FiArrowDown, FiCheckCircle, FiEye, FiActivity,
+  FiArrowUp, FiArrowDown, FiCheckCircle, FiEye, FiActivity, FiEdit2,
 } from 'react-icons/fi'
+import BudgetSheet from './BudgetSheet'
 import { formatCurrency } from '../utils/helpers'
 
 /**
@@ -170,7 +171,113 @@ function Panel({ title, children, className = '' }) {
   )
 }
 
-export default function ExecutiveDashboard({ data, loading, asOfLabel }) {
+
+/**
+ * Budget against what was actually spent.
+ *
+ * Variance is budget less actual, so a positive figure is money still
+ * in hand — the other way round reads as a saving when you are over,
+ * which is exactly backwards.
+ *
+ * A heading with spending and no budget is shown with a dash rather
+ * than hidden: that is the line somebody forgot to plan for, and it is
+ * the most useful row on the panel.
+ */
+function BudgetPanel({ budgets, maySet, onEdit }) {
+  const rows = budgets?.rows || []
+  const nothingSet = !budgets?.any
+
+  return (
+    <Panel title="Budget vs actual spending">
+      <div className="flex items-start justify-between gap-2 -mt-2 mb-2">
+        <p className="text-[12px] font-semibold text-gray-500">
+          {budgets?.months > 1
+            ? `Against ${budgets.months} months of budget`
+            : 'Against this month\u2019s budget'}
+        </p>
+        {maySet && (
+          <button onClick={onEdit}
+            className="text-[12px] font-bold text-blue-700 hover:underline flex items-center gap-1 shrink-0">
+            <FiEdit2 size={12} /> Set budgets
+          </button>
+        )}
+      </div>
+
+      {nothingSet ? (
+        <div className="text-center py-7">
+          <p className="font-bold text-gray-600">No budgets set for this period.</p>
+          <p className="text-[13px] text-gray-500 mt-1">
+            {maySet
+              ? 'Set one for each heading and this fills in.'
+              : 'An owner sets these.'}
+          </p>
+          {maySet && (
+            <button onClick={onEdit}
+              className="mt-3 px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white rounded-xl font-bold text-sm">
+              Set budgets
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-[13px]">
+            <thead>
+              <tr className="text-gray-500 text-left text-[11px] uppercase tracking-wide">
+                <th className="pb-2 font-black">Heading</th>
+                <th className="pb-2 font-black text-right">Budget</th>
+                <th className="pb-2 font-black text-right">Spent</th>
+                <th className="pb-2 font-black text-right">Left</th>
+                <th className="pb-2 font-black text-right">Used</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.category} className="border-t border-gray-100">
+                  <td className="py-1.5 font-semibold text-gray-800 whitespace-nowrap">{r.category}</td>
+                  <td className="py-1.5 text-right tabular-nums text-gray-700">
+                    {r.budget === null ? <span className="text-gray-300">&mdash;</span> : num(r.budget)}
+                  </td>
+                  <td className="py-1.5 text-right tabular-nums text-gray-700">{num(r.actual)}</td>
+                  <td className={`py-1.5 text-right tabular-nums font-bold ${
+                    r.variance === null ? '' : r.variance < 0 ? 'text-red-600' : 'text-green-700'}`}>
+                    {r.variance === null ? <span className="text-gray-300">&mdash;</span> : num(r.variance)}
+                  </td>
+                  <td className="py-1.5 text-right tabular-nums font-bold text-gray-600 whitespace-nowrap">
+                    {r.percent === null ? (
+                      <span className="text-[11px] font-bold text-amber-600">no budget</span>
+                    ) : (
+                      <>
+                        <span className={`inline-block w-1.5 h-1.5 rounded-full mr-1.5 align-middle ${
+                          r.state === 'Over' ? 'bg-red-500'
+                            : r.state === 'Close' ? 'bg-amber-500' : 'bg-green-500'}`} />
+                        {r.percent}%
+                      </>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="border-t-2 border-gray-200">
+                <td className="pt-2 font-black text-gray-900">Total</td>
+                <td className="pt-2 text-right tabular-nums font-black">{num(budgets.total_budget)}</td>
+                <td className="pt-2 text-right tabular-nums font-black">{num(budgets.total_actual)}</td>
+                <td className={`pt-2 text-right tabular-nums font-black ${
+                  (budgets.total_variance ?? 0) < 0 ? 'text-red-600' : 'text-green-700'}`}>
+                  {budgets.total_variance === null ? '—' : num(budgets.total_variance)}
+                </td>
+                <td />
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      )}
+    </Panel>
+  )
+}
+
+export default function ExecutiveDashboard({ data, loading, asOfLabel, maySetBudgets, budgetYear, budgetMonth }) {
+  const [editingBudgets, setEditingBudgets] = useState(false)
   if (loading) {
     return (
       <div className="space-y-4">
@@ -188,6 +295,18 @@ export default function ExecutiveDashboard({ data, loading, asOfLabel }) {
   const rows = d.categories || []
   const months = d.months || []
   const spend = d.expenses_by_category || []
+  const budgets = d.budgets || { rows: [], any: false }
+
+  /** Only headings with a budget belong on the comparison chart —
+   *  a bar against no bar is a bar with nothing to say. */
+  const budgetChart = (budgets.rows || [])
+    .filter((r) => r.budget !== null)
+    .slice(0, 8)
+    .map((r) => ({
+      name: r.category.length > 14 ? `${r.category.slice(0, 13)}…` : r.category,
+      Budget: r.budget,
+      Spent: r.actual,
+    }))
 
   // Eight at most, or the bars turn into a fence nobody can read.
   const chartRows = rows.slice(0, 8).map((r) => ({
@@ -394,6 +513,37 @@ export default function ExecutiveDashboard({ data, loading, asOfLabel }) {
         </Panel>
       </div>
 
+      {/* ── what we meant to spend, against what we did ───────────── */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <BudgetPanel
+          budgets={budgets}
+          maySet={maySetBudgets}
+          onEdit={() => setEditingBudgets(true)}
+        />
+
+        <Panel title="Budget against actual, by heading">
+          {budgetChart.length === 0 ? (
+            <div className="h-[260px] grid place-items-center">
+              <p className="text-sm font-semibold text-gray-400">
+                Nothing budgeted yet for this period.
+              </p>
+            </div>
+          ) : (
+            <ResponsiveContainer width="100%" height={260}>
+              <BarChart data={budgetChart} margin={{ top: 5, right: 5, left: -12, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
+                <XAxis dataKey="name" tick={{ fontSize: 10 }} interval={0} angle={-18} textAnchor="end" height={54} />
+                <YAxis tick={{ fontSize: 10 }} tickFormatter={short} />
+                <Tooltip formatter={(v) => formatCurrency(v)} />
+                <Legend wrapperStyle={{ fontSize: 11 }} />
+                <Bar dataKey="Budget" fill="#2563eb" radius={[3, 3, 0, 0]} />
+                <Bar dataKey="Spent" fill="#f97316" radius={[3, 3, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          )}
+        </Panel>
+      </div>
+
       <Panel title="Money in against money out">
         <ResponsiveContainer width="100%" height={240}>
           <LineChart data={months} margin={{ top: 5, right: 10, left: -12, bottom: 0 }}>
@@ -407,6 +557,13 @@ export default function ExecutiveDashboard({ data, loading, asOfLabel }) {
           </LineChart>
         </ResponsiveContainer>
       </Panel>
+
+      <BudgetSheet
+        open={editingBudgets}
+        onClose={() => setEditingBudgets(false)}
+        year={budgetYear}
+        month={budgetMonth}
+      />
     </div>
   )
 }

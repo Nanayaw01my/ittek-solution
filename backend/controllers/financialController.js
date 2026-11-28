@@ -4,6 +4,8 @@ const Debt = require('../models/Debt');
 const Product = require('../models/Product');
 const Category = require('../models/Category');
 const Refund = require('../models/Refund');
+const Budget = require('../models/Budget');
+const { EXPENSE_CATEGORIES } = require('../config/expenseCategories');
 
 /** Cedis, to the pesewa. Floating point adds up to 0.30000000000000004. */
 const money = (n) => Number((Number(n) || 0).toFixed(2));
@@ -102,6 +104,227 @@ const getDashboard = async (req, res) => {
 };
 
 /**
+ * The months a range touches, as {year, month} pairs.
+ *
+ * A budget belongs to a calendar month, and a range picked on the
+ * screen rarely lines up with one. So the comparison is made against
+ * every month the range reaches into, and the screen is told how many
+ * that was — an owner looking at half of November should know the
+ * budget beside it is a whole month's.
+ */
+const monthsBetween = (start, end) => {
+  const out = [];
+  const cursor = new Date(start.getFullYear(), start.getMonth(), 1);
+  while (cursor <= end && out.length < 60) {
+    out.push({ year: cursor.getFullYear(), month: cursor.getMonth() + 1 });
+    cursor.setMonth(cursor.getMonth() + 1);
+  }
+  return out;
+};
+
+/**
+ * Budget against what was actually spent, per expense category.
+ *
+ * Both halves matter and neither is assumed. A category with a budget
+ * and no spending is reported, because money set aside and not used is
+ * as much a fact as money overspent; a category with spending and no
+ * budget is reported too, with a null budget, because that is the line
+ * somebody forgot to plan for.
+ */
+const budgetVsActual = async (start, end) => {
+  const months = monthsBetween(start, end);
+
+  const [budgets, actuals] = await Promise.all([
+    Budget.find({
+      $or: months.map((m) => ({ year: m.year, month: m.month })),
+    }).lean(),
+    Expense.aggregate([
+      { $match: { expense_date: { $gte: start, $lte: end } } },
+      { $group: { _id: '$category', spent: { $sum: '$amount' } } },
+    ]),
+  ]);
+
+  const budgetByCategory = new Map();
+  for (const b of budgets) {
+    budgetByCategory.set(b.category, money((budgetByCategory.get(b.category) || 0) + b.amount));
+  }
+  const spentByCategory = new Map(actuals.map((a) => [a._id, money(a.spent)]));
+
+  const names = [...new Set([...budgetByCategory.keys(), ...spentByCategory.keys()])];
+
+  const rows = names.map((category) => {
+    const budget = budgetByCategory.has(category) ? budgetByCategory.get(category) : null;
+    const actual = spentByCategory.get(category) || 0;
+
+    /**
+     * Variance is budget less actual, so a positive number is money
+     * still in hand. The opposite convention reads as a saving when
+     * you are over, which is exactly the wrong way round.
+     */
+    const variance = budget === null ? null : money(budget - actual);
+    const percent = budget ? Number(((actual / budget) * 100).toFixed(1)) : null;
+
+    let state = 'No budget';
+    if (budget !== null) {
+      if (percent > 100) state = 'Over';
+      else if (percent >= 90) state = 'Close';
+      else state = 'Within';
+    }
+
+    return { category, budget, actual, variance, percent, state };
+  }).sort((a, b) => b.actual - a.actual);
+
+  const budgeted = money([...budgetByCategory.values()].reduce((s, v) => s + v, 0));
+  const spent = money([...spentByCategory.values()].reduce((s, v) => s + v, 0));
+
+  return {
+    rows,
+    months: months.length,
+    /** No budget set anywhere in the range: the screen says so rather
+     *  than reporting every cedi spent as an overspend. */
+    any: budgetByCategory.size > 0,
+    total_budget: budgeted,
+    total_actual: spent,
+    total_variance: budgetByCategory.size > 0 ? money(budgeted - spent) : null,
+  };
+};
+
+/**
+ * GET /api/financial/budgets?year=&month=
+ *
+ * Every expense heading for one month, with whatever is budgeted
+ * against it and what was spent — the editing view behind the panel.
+ * Headings with nothing set come back with a null amount, so the form
+ * shows the whole list rather than only what somebody has got to.
+ */
+const getBudgets = async (req, res) => {
+  try {
+    const now = new Date();
+    const year = Number(req.query.year) || now.getFullYear();
+    const month = Number(req.query.month) || (now.getMonth() + 1);
+
+    if (!Number.isInteger(month) || month < 1 || month > 12) {
+      return res.status(400).json({ success: false, message: 'That is not a month.' });
+    }
+
+    const start = new Date(year, month - 1, 1);
+    const end = new Date(year, month, 0, 23, 59, 59, 999);
+
+    const [rows, spent, lastMonth] = await Promise.all([
+      Budget.find({ year, month }).lean(),
+      Expense.aggregate([
+        { $match: { expense_date: { $gte: start, $lte: end } } },
+        { $group: { _id: '$category', total: { $sum: '$amount' } } },
+      ]),
+      /** Last month's figures, offered as a starting point — never
+       *  written. A budget that renews itself is one nobody rereads. */
+      Budget.find(
+        month === 1
+          ? { year: year - 1, month: 12 }
+          : { year, month: month - 1 }
+      ).lean(),
+    ]);
+
+    const byCategory = new Map(rows.map((r) => [r.category, r]));
+    const spentBy = new Map(spent.map((s) => [s._id, money(s.total)]));
+    const lastBy = new Map(lastMonth.map((r) => [r.category, money(r.amount)]));
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        year,
+        month,
+        categories: EXPENSE_CATEGORIES.map((category) => ({
+          category,
+          amount: byCategory.has(category) ? money(byCategory.get(category).amount) : null,
+          spent: spentBy.get(category) || 0,
+          last_month: lastBy.has(category) ? lastBy.get(category) : null,
+          set_by: byCategory.get(category)?.set_by || '',
+          set_at: byCategory.get(category)?.set_at || null,
+        })),
+      },
+    });
+  } catch (err) {
+    console.error('Budgets error:', err.message);
+    return res.status(500).json({ success: false, message: 'Server error.' });
+  }
+};
+
+/**
+ * PUT /api/financial/budgets
+ *
+ * Set one heading's budget for one month. An empty amount clears it,
+ * which is not the same as setting it to zero: nothing budgeted and
+ * nothing to be spent are different decisions, and the screen shows
+ * them differently.
+ */
+const setBudget = async (req, res) => {
+  try {
+    const now = new Date();
+    const { category } = req.body || {};
+    const year = Number(req.body?.year) || now.getFullYear();
+    const month = Number(req.body?.month) || (now.getMonth() + 1);
+
+    if (!EXPENSE_CATEGORIES.includes(category)) {
+      return res.status(400).json({
+        success: false,
+        message: `"${category}" is not an expense heading. Use one of: ${EXPENSE_CATEGORIES.join(', ')}.`,
+      });
+    }
+    if (!Number.isInteger(month) || month < 1 || month > 12) {
+      return res.status(400).json({ success: false, message: 'That is not a month.' });
+    }
+    if (!Number.isInteger(year) || year < 2020 || year > 2100) {
+      return res.status(400).json({ success: false, message: 'That is not a year this shop trades in.' });
+    }
+
+    const raw = req.body?.amount;
+    const clearing = raw === null || raw === undefined || raw === '';
+
+    if (clearing) {
+      await Budget.deleteOne({ category, year, month });
+      return res.status(200).json({
+        success: true,
+        data: { category, year, month, amount: null, message: `Budget for ${category} removed.` },
+      });
+    }
+
+    const amount = Number(raw);
+    if (!Number.isFinite(amount) || amount < 0) {
+      return res.status(400).json({ success: false, message: 'A budget cannot be a negative amount.' });
+    }
+
+    const saved = await Budget.findOneAndUpdate(
+      { category, year, month },
+      {
+        $set: {
+          amount: money(amount),
+          set_by: req.user?.username || '',
+          set_at: new Date(),
+        },
+      },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    ).lean();
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        category: saved.category,
+        year: saved.year,
+        month: saved.month,
+        amount: money(saved.amount),
+        set_by: saved.set_by,
+        set_at: saved.set_at,
+        message: `Budget for ${category} set.`,
+      },
+    });
+  } catch (err) {
+    console.error('Set budget error:', err.message);
+    return res.status(500).json({ success: false, message: 'Server error.' });
+  }
+};
+
+/**
  * GET /api/financial/executive?startDate=&endDate=
  *
  * The one screen an owner should be able to decide from.
@@ -177,7 +400,7 @@ const getExecutive = async (req, res) => {
     ]);
 
     const [
-      current, previous, perProduct, expenseRows, debts, refunds, stock, cashMonths,
+      current, previous, perProduct, expenseRows, debts, refunds, stock, cashMonths, budgets,
     ] = await Promise.all([
       salesIn(start, end),
       salesIn(prevStart, prevEnd),
@@ -254,6 +477,7 @@ const getExecutive = async (req, res) => {
         }
         return out;
       })(),
+      budgetVsActual(start, end),
     ]);
 
     // ── the rows, named by category ──────────────────────────────────
@@ -386,6 +610,7 @@ const getExecutive = async (req, res) => {
           share: expenses > 0 ? Number(((e.amount / expenses) * 100).toFixed(1)) : 0,
         })),
         months: cashMonths,
+        budgets,
       },
     });
   } catch (err) {
@@ -548,4 +773,4 @@ const getCashFlow = async (req, res) => {
   }
 };
 
-module.exports = { getDashboard, getExecutive, getProfitLoss, getBalanceSheet, getCashFlow };
+module.exports = { getDashboard, getExecutive, getBudgets, setBudget, getProfitLoss, getBalanceSheet, getCashFlow };
