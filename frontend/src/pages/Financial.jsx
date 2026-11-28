@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
-import { FiTrendingUp, FiTrendingDown, FiDollarSign, FiActivity } from 'react-icons/fi'
+import { FiTrendingUp, FiTrendingDown, FiDollarSign, FiActivity, FiSmartphone } from 'react-icons/fi'
 import { getFinancialOverview, getCashFlow } from '../api/reports'
 import { getExecutive } from '../api/financial'
 import ExecutiveDashboard from '../components/ExecutiveDashboard'
@@ -38,8 +38,16 @@ function OverviewTab({ data, loading }) {
         <StatCard icon={FiActivity} value={formatCurrency(d.netProfit || 0)} label="Net Profit" color={d.netProfit >= 0 ? 'green' : 'red'} />
         <StatCard icon={FiTrendingDown} value={formatCurrency(d.totalExpenses || 0)} label="Total Expenses" color="red" />
         <StatCard icon={FiDollarSign} value={formatCurrency(d.cogs || 0)} label="Cost of Goods Sold" color="orange" />
-        <StatCard icon={FiActivity} value={`${(d.profitMargin || 0).toFixed(1)}%`} label="Profit Margin" color="purple" />
+        <StatCard icon={FiActivity} value={`${(d.profitMargin || 0).toFixed(1)}%`} label="Profit Margin (shop)" color="purple" />
+        {d.phoneIncome > 0 && (
+          <StatCard icon={FiSmartphone} value={formatCurrency(d.phoneIncome)} label="Phone business received" color="blue" />
+        )}
       </div>
+      {d.phoneIncome > 0 && (
+        <p className="text-[12px] font-semibold text-gray-500">
+          {d.phoneNote} Shop gross profit alone is {formatCurrency(d.shopGrossProfit || 0)}.
+        </p>
+      )}
     </div>
   )
 }
@@ -59,6 +67,12 @@ function PLTab({ data, loading }) {
     { label: 'Less: Closing Stock Value', value: -(d.closingStock || 0), positive: true },
     { label: 'COGS', value: d.cogs || 0, positive: false, bold: true },
     { label: '', divider: true },
+    ...(d.phoneIncome > 0 ? [
+      { label: 'Shop gross profit', value: d.shopGrossProfit || 0, positive: (d.shopGrossProfit || 0) >= 0, bold: true },
+      // On a line of its own, always. A total somebody cannot trace is
+      // a total they will not trust.
+      { label: 'Add: Phone business received (no cost price available)', value: d.phoneIncome, positive: true },
+    ] : []),
     { label: 'GROSS PROFIT', value: d.grossProfit || 0, positive: (d.grossProfit || 0) >= 0, bold: true, highlight: true },
     { label: '', divider: true },
     { label: 'OPERATING EXPENSES', isHeader: true },

@@ -6,6 +6,15 @@ const path = require('path');
 const controller = fs.readFileSync(
   path.join(__dirname, '..', 'controllers', 'financialController.js'), 'utf8'
 );
+const helper = fs.readFileSync(
+  path.join(__dirname, '..', 'utils', 'phoneIncome.js'), 'utf8'
+);
+const reports = fs.readFileSync(
+  path.join(__dirname, '..', 'controllers', 'reportsController.js'), 'utf8'
+);
+const director = fs.readFileSync(
+  path.join(__dirname, '..', 'controllers', 'directorController.js'), 'utf8'
+);
 const screen = fs.readFileSync(
   path.join(__dirname, '..', '..', 'frontend', 'src', 'components', 'ExecutiveDashboard.jsx'), 'utf8'
 );
@@ -56,13 +65,9 @@ test('the screen states that no cost price comes with the phone money', () => {
 
 /** A month nobody synced is not a month of no trade. */
 test('unreported months are counted and shown, not treated as zero', () => {
-  const block = controller.slice(
-    controller.indexOf('const phoneIncomeFor'),
-    controller.indexOf('GET /api/financial/executive')
-  );
-  assert.ok(block.includes('months_reported'));
-  assert.ok(block.includes('months_in_range'));
-  assert.ok(block.includes("external_amount: { $ne: null }"),
+  assert.ok(helper.includes('months_reported'));
+  assert.ok(helper.includes('months_in_range'));
+  assert.ok(helper.includes("external_amount: { $ne: null }"),
     'a month with nothing reported must not be read as a month of nothing');
   assert.ok(screen.includes('not yet reported'));
 });
@@ -72,12 +77,48 @@ test('unreported months are counted and shown, not treated as zero', () => {
  * system — the dashboard still opens when that system is down.
  */
 test('the figure is read from storage, not fetched on every page load', () => {
-  const block = controller.slice(
-    controller.indexOf('const phoneIncomeFor'),
-    controller.indexOf('GET /api/financial/executive')
-  );
-  assert.ok(block.includes('Target.find('));
-  assert.ok(!/syncFromPhoneApp|fetch\(|axios/.test(block),
-    'the dashboard must not depend on the other system being up');
-  assert.ok(block.includes('PHONE_DEPARTMENT'), 'and must read the department the sync writes');
+  assert.ok(helper.includes('Target.find('));
+  assert.ok(!/syncFromPhoneApp|fetch\(|axios/.test(helper),
+    'the dashboards must not depend on the other system being up');
+  assert.ok(helper.includes('PHONE_DEPARTMENT'), 'and must read the department the sync writes');
+});
+
+/**
+ * The whole point of the shared helper: two screens must not be able
+ * to quote the owners different profits for the same month.
+ */
+test('every screen that reports a profit uses the one helper', () => {
+  for (const [name, src] of [
+    ['financialController', controller],
+    ['reportsController', reports],
+    ['directorController', director],
+  ]) {
+    assert.match(src, /require\('\.\.\/utils\/phoneIncome'\)/,
+      `${name} must take the phone figure from the shared helper`);
+  }
+  // and nobody keeps a second copy of the sum
+  for (const [name, src] of [['reportsController', reports], ['directorController', director]]) {
+    assert.ok(!src.includes("department: PHONE_DEPARTMENT,"),
+      `${name} must not query the phone figure itself`);
+  }
+});
+
+test('the Director\u2019s monthly profit carries the phone money, its takings do not', () => {
+  const month = director.slice(director.indexOf('month: {'), director.indexOf('owed_to_us: {'));
+  assert.ok(month.includes('+ phone.amount'), 'profit must include it');
+  assert.ok(/takings: monthRevenue,/.test(month), 'takings must stay the till\u2019s own');
+  assert.ok(month.includes('shop_profit'), 'and the shop-only figure must still be available');
+});
+
+test('the P&L statement shows the phone money on a line of its own', () => {
+  assert.ok(reports.includes("line: 'Shop gross profit'"));
+  assert.ok(/Add: Phone business received \(no cost price available\)/.test(reports),
+    'a total nobody can trace is a total nobody trusts');
+});
+
+/** Margins everywhere are the shop's, for the same reason as on the dashboard. */
+test('no screen divides the phone money into a margin', () => {
+  assert.ok(reports.includes('((shopGrossProfit - totalExpenses) / totalRevenue)'));
+  assert.ok(reports.includes('((shop_gross_profit / revenue) * 100)'));
+  assert.ok(controller.includes('((shop_gross_profit / revenue) * 100)'));
 });

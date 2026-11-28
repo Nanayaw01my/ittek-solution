@@ -16,6 +16,19 @@ const Settings = require('../models/Settings');
 const Category = require('../models/Category');
 const { ASPECTS, classify } = require('../config/aspects');
 const { DEFAULT_RETURNS_POLICY } = require('../config/receiptPolicy');
+const { phoneIncomeFor, PHONE_NOTE } = require('../utils/phoneIncome');
+
+/**
+ * The window a report covers, as real dates, for the phone figure.
+ *
+ * The report filters take an open-ended range; the phone money is
+ * stored per calendar month, so it needs two concrete ends. An open
+ * start is taken from the beginning of the shop's records.
+ */
+const phoneWindow = (startDate, endDate) => [
+  startDate ? new Date(startDate) : new Date(2000, 0, 1),
+  endDate ? new Date(new Date(endDate).setHours(23, 59, 59, 999)) : new Date(),
+];
 const mongoose = require('mongoose');
 
 /**
@@ -408,7 +421,7 @@ const getProfitLoss = async (req, res) => {
       expenseMatch.expense_date = dateFilter;
     }
 
-    const [salesAgg, expensesAgg] = await Promise.all([
+    const [salesAgg, expensesAgg, phone] = await Promise.all([
       Sale.aggregate([
         { $match: saleMatch },
         {
@@ -424,11 +437,20 @@ const getProfitLoss = async (req, res) => {
         { $match: expenseMatch },
         { $group: { _id: null, total_expenses: { $sum: '$amount' } } },
       ]),
+      phoneIncomeFor(...phoneWindow(startDate, endDate)),
     ]);
 
     const revenue = salesAgg[0]?.total_revenue || 0;
     const cogs = salesAgg[0]?.total_cogs || 0;
-    const gross_profit = revenue - cogs;
+
+    /**
+     * The till's own gross, kept apart from the total because both
+     * margins below are worked out on it: the phone money has no cost
+     * and no sales line, so dividing it into turnover would invent a
+     * percentage out of two unrelated figures.
+     */
+    const shop_gross_profit = revenue - cogs;
+    const gross_profit = shop_gross_profit + phone.amount;
     const total_expenses = expensesAgg[0]?.total_expenses || 0;
     const net_profit = gross_profit - total_expenses;
 
@@ -437,11 +459,15 @@ const getProfitLoss = async (req, res) => {
       data: {
         revenue,
         cogs,
+        shop_gross_profit,
+        phone_income: phone.amount,
+        phone,
+        phone_note: PHONE_NOTE,
         gross_profit,
-        gross_margin: revenue > 0 ? ((gross_profit / revenue) * 100).toFixed(2) : 0,
+        gross_margin: revenue > 0 ? ((shop_gross_profit / revenue) * 100).toFixed(2) : 0,
         total_expenses,
         net_profit,
-        net_margin: revenue > 0 ? ((net_profit / revenue) * 100).toFixed(2) : 0,
+        net_margin: revenue > 0 ? (((shop_gross_profit - total_expenses) / revenue) * 100).toFixed(2) : 0,
         transactions: salesAgg[0]?.transactions || 0,
       },
     });
@@ -691,7 +717,7 @@ const exportReportPdf = async (req, res) => {
     } else if (reportType === 'profit-loss') {
       const expenseMatch = {};
       if (dateFilter) expenseMatch.expense_date = dateFilter;
-      const [salesAgg, expenseAgg, byCategory] = await Promise.all([
+      const [salesAgg, expenseAgg, byCategory, phoneByRange] = await Promise.all([
         Sale.aggregate([
           { $match: saleMatch },
           {
@@ -709,11 +735,14 @@ const exportReportPdf = async (req, res) => {
           { $group: { _id: '$category', total: { $sum: '$amount' } } },
           { $sort: { total: -1 } },
         ]),
+        phoneIncomeFor(...phoneWindow(startDate, endDate)),
       ]);
       const revenue = salesAgg[0]?.revenue || 0;
       const cogs = salesAgg[0]?.cogs || 0;
       const expenses = expenseAgg[0]?.total || 0;
-      const gross = revenue - cogs;
+      const shopGross = revenue - cogs;
+      const phoneAmount = phoneByRange.amount;
+      const gross = shopGross + phoneAmount;
       const net = gross - expenses;
 
       // A profit and loss is a statement, not a list, so it is laid out as
@@ -721,6 +750,12 @@ const exportReportPdf = async (req, res) => {
       const rows = [
         { line: 'Revenue', amount: revenue, strong: true },
         { line: 'Less: Cost of goods sold', amount: -cogs },
+        { line: 'Shop gross profit', amount: shopGross, strong: true },
+        // On its own line, always, so the total can be traced back and
+        // nobody reading the statement has to wonder where it came from.
+        ...(phoneAmount > 0
+          ? [{ line: 'Add: Phone business received (no cost price available)', amount: phoneAmount }]
+          : []),
         { line: 'GROSS PROFIT', amount: gross, strong: true },
         { line: '', amount: null },
         { line: 'OPERATING EXPENSES', amount: null, strong: true },
@@ -964,7 +999,7 @@ const getFinancialOverview = async (req, res) => {
 
     const layawayMatch = dateFilter ? [{ $match: { 'payments.paid_at': dateFilter } }] : [];
 
-    const [salesAgg, expensesAgg, expensesByCategory, purchasesAgg, workerAgg, layawayAgg] = await Promise.all([
+    const [salesAgg, expensesAgg, expensesByCategory, purchasesAgg, workerAgg, layawayAgg, phone] = await Promise.all([
       Sale.aggregate([
         { $match: saleMatch },
         {
@@ -999,13 +1034,20 @@ const getFinancialOverview = async (req, res) => {
         ...layawayMatch,
         { $group: { _id: null, total: { $sum: '$payments.amount' } } },
       ]),
+      phoneIncomeFor(...phoneWindow(startDate, endDate)),
     ]);
 
     const totalRevenue = salesAgg[0]?.total_revenue || 0;
     const grossRevenue = totalRevenue;
     const discounts = salesAgg[0]?.total_discount || 0;
     const cogs = salesAgg[0]?.total_cogs || 0;
-    const grossProfit = totalRevenue - cogs;
+    /**
+     * The till's own gross, and the total with the phone side of the
+     * business in it. Both are sent: the statement shows the phone
+     * money on a line of its own so the total can be traced.
+     */
+    const shopGrossProfit = totalRevenue - cogs;
+    const grossProfit = shopGrossProfit + phone.amount;
     const totalExpenses = expensesAgg[0]?.total || 0;
     const purchases = purchasesAgg[0]?.total || 0;
     const workerPayments = workerAgg[0]?.total || 0;
@@ -1016,7 +1058,11 @@ const getFinancialOverview = async (req, res) => {
     // when the goods are collected.
     const layawayCollections = layawayAgg[0]?.total || 0;
     const netProfit = grossProfit - totalExpenses;
-    const profitMargin = totalRevenue > 0 ? (netProfit / totalRevenue) * 100 : 0;
+    /** On the shop alone — the phone money is in neither revenue nor
+     *  any cost, so it cannot honestly make a percentage. */
+    const profitMargin = totalRevenue > 0
+      ? ((shopGrossProfit - totalExpenses) / totalRevenue) * 100
+      : 0;
 
     return res.status(200).json({
       success: true,
@@ -1025,6 +1071,10 @@ const getFinancialOverview = async (req, res) => {
         grossRevenue,
         discounts,
         cogs,
+        shopGrossProfit,
+        phoneIncome: phone.amount,
+        phone,
+        phoneNote: PHONE_NOTE,
         grossProfit,
         totalExpenses,
         netProfit,

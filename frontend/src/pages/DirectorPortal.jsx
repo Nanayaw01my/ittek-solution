@@ -100,7 +100,12 @@ export default function DirectorPortal() {
         <Tile
           label="This month"
           value={formatCurrency(d.month?.takings)}
-          sub={`profit ${formatCurrency(d.month?.profit)}`}
+          /* Takings are the till's. Profit carries the phone business
+             too, so the tile says so rather than leaving the two
+             figures looking like they should tie together. */
+          sub={d.month?.phone_income > 0
+            ? `profit ${formatCurrency(d.month?.profit)} — incl. ${formatCurrency(d.month.phone_income)} phones`
+            : `profit ${formatCurrency(d.month?.profit)}`}
         />
         <Tile
           label="Owed to us" tone="orange"

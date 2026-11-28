@@ -6,8 +6,7 @@ const Category = require('../models/Category');
 const Refund = require('../models/Refund');
 const Budget = require('../models/Budget');
 const { EXPENSE_CATEGORIES } = require('../config/expenseCategories');
-const Target = require('../models/Target');
-const { PHONE_DEPARTMENT } = require('../utils/phoneAppSync');
+const { monthsBetween, phoneIncomeFor, PHONE_NOTE } = require('../utils/phoneIncome');
 
 /** Cedis, to the pesewa. Floating point adds up to 0.30000000000000004. */
 const money = (n) => Number((Number(n) || 0).toFixed(2));
@@ -32,7 +31,7 @@ const getDashboard = async (req, res) => {
     const startOfToday = new Date(today.setHours(0, 0, 0, 0));
     const endOfToday = new Date(today.setHours(23, 59, 59, 999));
 
-    const [todaySales, monthSales, monthExpenses, totalDebts, stockValue] = await Promise.all([
+    const [todaySales, monthSales, monthExpenses, totalDebts, stockValue, phone] = await Promise.all([
       Sale.aggregate([
         { $match: { sale_date: { $gte: startOfToday, $lte: endOfToday } } },
         { $group: { _id: null, revenue: { $sum: '$total_amount' }, count: { $sum: 1 } } },
@@ -66,11 +65,14 @@ const getDashboard = async (req, res) => {
           },
         },
       ]),
+      phoneIncomeFor(startOfMonth, endOfMonth),
     ]);
 
     const monthRevenue = monthSales[0]?.revenue || 0;
     const monthCOGS = monthSales[0]?.cogs || 0;
-    const monthGrossProfit = monthRevenue - monthCOGS;
+    /** The till's own, and the total with the phone business in it. */
+    const monthShopGross = monthRevenue - monthCOGS;
+    const monthGrossProfit = monthShopGross + phone.amount;
     const monthExpense = monthExpenses[0]?.total || 0;
     const monthNetProfit = monthGrossProfit - monthExpense;
 
@@ -82,8 +84,13 @@ const getDashboard = async (req, res) => {
           transactions: todaySales[0]?.count || 0,
         },
         this_month: {
+          /** The till alone. The phone money is never a sale here. */
           revenue: monthRevenue,
           cogs: monthCOGS,
+          shop_gross_profit: monthShopGross,
+          phone_income: phone.amount,
+          phone,
+          phone_note: phone.amount > 0 ? PHONE_NOTE : '',
           gross_profit: monthGrossProfit,
           expenses: monthExpense,
           net_profit: monthNetProfit,
@@ -103,25 +110,6 @@ const getDashboard = async (req, res) => {
     console.error('Financial dashboard error:', err.message);
     return res.status(500).json({ success: false, message: 'Server error.' });
   }
-};
-
-/**
- * The months a range touches, as {year, month} pairs.
- *
- * A budget belongs to a calendar month, and a range picked on the
- * screen rarely lines up with one. So the comparison is made against
- * every month the range reaches into, and the screen is told how many
- * that was — an owner looking at half of November should know the
- * budget beside it is a whole month's.
- */
-const monthsBetween = (start, end) => {
-  const out = [];
-  const cursor = new Date(start.getFullYear(), start.getMonth(), 1);
-  while (cursor <= end && out.length < 60) {
-    out.push({ year: cursor.getFullYear(), month: cursor.getMonth() + 1 });
-    cursor.setMonth(cursor.getMonth() + 1);
-  }
-  return out;
 };
 
 /**
@@ -324,56 +312,6 @@ const setBudget = async (req, res) => {
     console.error('Set budget error:', err.message);
     return res.status(500).json({ success: false, message: 'Server error.' });
   }
-};
-
-/**
- * What the phone side of the business took, for the months a range
- * touches.
- *
- * The phones are sold on dandorsolar.site and their money never passes
- * through this till, so there is nothing here to add up — the figure is
- * reported to us and stored against the month by the Targets sync. This
- * reads what the sync last brought back rather than calling that system
- * on every page load, so a dashboard still opens when it is down.
- *
- * It is money RECEIVED: down payments and the weekly payments that
- * follow, never the value of handsets signed for.
- *
- * TWO THINGS THIS IS NOT, both of them deliberate and both of them said
- * on the screen as well as here:
- *
- *  - it is NOT part of sales. The shop's daily sales, the sales tile,
- *    the cash-up and every per-line figure are the till's own and are
- *    untouched by it.
- *  - no cost price comes across from that system, so it is counted into
- *    profit in full. That flatters profit by whatever the handsets cost,
- *    and it will keep doing so until the phone app can send a cost.
- *    The shop asked for it this way.
- */
-const phoneIncomeFor = async (start, end) => {
-  const months = monthsBetween(start, end);
-
-  const rows = await Target.find({
-    department: PHONE_DEPARTMENT,
-    $or: months.map((m) => ({ year: m.year, month: m.month })),
-    external_amount: { $ne: null },
-  }).select('year month external_amount external_set_at').lean();
-
-  const amount = money(rows.reduce((s, r) => s + (Number(r.external_amount) || 0), 0));
-  const reported = rows
-    .map((r) => r.external_set_at)
-    .filter(Boolean)
-    .sort((a, b) => new Date(b) - new Date(a))[0] || null;
-
-  return {
-    amount,
-    /** Which of the months in the range the other system has reported.
-     *  A month missing is a month nobody has synced, not a month of no
-     *  trade, and the screen says which. */
-    months_reported: rows.length,
-    months_in_range: months.length,
-    last_reported: reported,
-  };
 };
 
 /**
@@ -714,7 +652,7 @@ const getProfitLoss = async (req, res) => {
     const saleMatch = dateRange ? { sale_date: dateRange } : {};
     const expenseMatch = dateRange ? { expense_date: dateRange } : {};
 
-    const [salesData, expensesData] = await Promise.all([
+    const [salesData, expensesData, phone] = await Promise.all([
       Sale.aggregate([
         { $match: saleMatch },
         {
@@ -730,11 +668,16 @@ const getProfitLoss = async (req, res) => {
         { $group: { _id: '$category', amount: { $sum: '$amount' } } },
         { $sort: { amount: -1 } },
       ]),
+      phoneIncomeFor(
+        startDate ? new Date(startDate) : new Date(2000, 0, 1),
+        endDate ? new Date(new Date(endDate).setHours(23, 59, 59, 999)) : new Date()
+      ),
     ]);
 
     const revenue = salesData[0]?.revenue || 0;
     const cogs = salesData[0]?.cogs || 0;
-    const gross_profit = revenue - cogs;
+    const shop_gross_profit = revenue - cogs;
+    const gross_profit = shop_gross_profit + phone.amount;
     const total_expenses = expensesData.reduce((sum, e) => sum + e.amount, 0);
     const net_profit = gross_profit - total_expenses;
 
@@ -743,12 +686,18 @@ const getProfitLoss = async (req, res) => {
       data: {
         revenue,
         cogs,
+        shop_gross_profit,
+        phone_income: phone.amount,
+        phone,
+        phone_note: phone.amount > 0 ? PHONE_NOTE : '',
         gross_profit,
-        gross_margin: revenue > 0 ? ((gross_profit / revenue) * 100).toFixed(2) : 0,
+        /** Both margins are the shop's: the phone money is in neither
+         *  revenue nor any cost, so it cannot make a percentage. */
+        gross_margin: revenue > 0 ? ((shop_gross_profit / revenue) * 100).toFixed(2) : 0,
         expenses: expensesData,
         total_expenses,
         net_profit,
-        net_margin: revenue > 0 ? ((net_profit / revenue) * 100).toFixed(2) : 0,
+        net_margin: revenue > 0 ? (((shop_gross_profit - total_expenses) / revenue) * 100).toFixed(2) : 0,
       },
     });
   } catch (err) {

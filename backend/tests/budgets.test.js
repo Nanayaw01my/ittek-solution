@@ -21,11 +21,8 @@ const sheet = fs.readFileSync(
   path.join(__dirname, '..', '..', 'frontend', 'src', 'components', 'BudgetSheet.jsx'), 'utf8'
 );
 
-/** The month-walking helper, lifted out and run. */
-const monthsBetween = new Function(`
-  ${controller.slice(controller.indexOf('const monthsBetween ='), controller.indexOf('const budgetVsActual'))}
-  return monthsBetween;
-`)();
+/** The month-walking helper, shared with the phone figure. */
+const { monthsBetween } = require('../utils/phoneIncome');
 
 test('a range inside one month touches that month only', () => {
   const got = monthsBetween(new Date(2026, 10, 3), new Date(2026, 10, 28));

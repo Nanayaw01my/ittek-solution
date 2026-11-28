@@ -27,6 +27,7 @@ const Category = require('../models/Category');
 const money = (n) => Number((Number(n) || 0).toFixed(2));
 const startOfDay = (d = new Date()) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const startOfMonth = (d = new Date()) => new Date(d.getFullYear(), d.getMonth(), 1);
+const { phoneIncomeForMonth, PHONE_NOTE } = require('../utils/phoneIncome');
 const daysAgo = (n) => new Date(Date.now() - n * 24 * 60 * 60 * 1000);
 
 /**
@@ -221,7 +222,7 @@ const getOverview = async (req, res) => {
 
     const [
       settings, todayAgg, monthAgg, monthCogsAgg, monthExpenseAgg,
-      debts, payables, needsYou, monthSales, staffAgg, categories,
+      debts, payables, needsYou, monthSales, staffAgg, categories, phone,
     ] = await Promise.all([
       Settings.findOne(),
       Sale.aggregate([
@@ -263,6 +264,7 @@ const getOverview = async (req, res) => {
         { $limit: 5 },
       ]),
       Category.find().select('name aspect').lean().catch(() => []),
+      phoneIncomeForMonth(),
     ]);
 
     /**
@@ -330,8 +332,15 @@ const getOverview = async (req, res) => {
           sales: todayAgg[0]?.count || 0,
         },
         month: {
+          /** The till's own takings. The phone money is not a sale here
+           *  and never enters this figure. */
           takings: monthRevenue,
-          profit: money(monthRevenue - monthCogs - monthExpenses),
+          /** Profit with the phone side of the business in it, as the
+           *  shop asked. `phone_income` below says how much of it. */
+          profit: money((monthRevenue - monthCogs - monthExpenses) + phone.amount),
+          shop_profit: money(monthRevenue - monthCogs - monthExpenses),
+          phone_income: phone.amount,
+          phone_note: phone.amount > 0 ? PHONE_NOTE : '',
         },
         owed_to_us: {
           amount: money(debtOutstanding),
