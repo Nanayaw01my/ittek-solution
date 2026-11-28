@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query'
 import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
 import { FiTrendingUp, FiTrendingDown, FiDollarSign, FiActivity } from 'react-icons/fi'
 import { getFinancialOverview, getCashFlow } from '../api/reports'
+import { getExecutive } from '../api/financial'
+import ExecutiveDashboard from '../components/ExecutiveDashboard'
 import { formatCurrency } from '../utils/helpers'
 import PageHeader from '../components/PageHeader'
 import DateRangePicker from '../components/DateRangePicker'
@@ -10,7 +12,14 @@ import StatCard from '../components/StatCard'
 import { format, startOfMonth } from 'date-fns'
 import RefreshButton from '../components/RefreshButton'
 
-const TABS = ['Overview', 'P&L Statement', 'Cash Flow']
+/**
+ * Dashboard first, deliberately.
+ *
+ * The P&L and the cash-flow tabs answer questions somebody already knows
+ * to ask. The dashboard is the one that tells an owner what to ask
+ * about, so it is what the screen opens on.
+ */
+const TABS = ['Dashboard', 'Overview', 'P&L Statement', 'Cash Flow']
 
 function OverviewTab({ data, loading }) {
   if (loading) return (
@@ -158,7 +167,18 @@ export default function Financial() {
     queryFn: () => getFinancialOverview({ startDate, endDate }).then(r => r.data),
   })
 
+  const { data: execData, isLoading: execLoading } = useQuery({
+    queryKey: ['financial-executive', startDate, endDate],
+    queryFn: () => getExecutive({ startDate, endDate }).then((r) => r.data),
+  })
+
   const tabComponents = [
+    <ExecutiveDashboard
+      key="exec"
+      data={execData}
+      loading={execLoading}
+      asOfLabel={format(new Date(endDate), 'd MMMM yyyy')}
+    />,
     <OverviewTab key="overview" data={overviewData} loading={overviewLoading} />,
     <PLTab key="pl" data={overviewData} loading={overviewLoading} />,
     <CashFlowTab key="cashflow" startDate={startDate} endDate={endDate} />,
@@ -169,7 +189,7 @@ export default function Financial() {
       <PageHeader
         title="Financial Management"
         subtitle="Complete financial overview"
-        action={<RefreshButton keys={['cash-flow', 'financial-overview']} />}
+        action={<RefreshButton keys={['cash-flow', 'financial-overview', 'financial-executive']} />}
       />
 
       <div className="bg-white rounded-xl border border-gray-200 p-4 mb-5 flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
