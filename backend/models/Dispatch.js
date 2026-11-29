@@ -51,6 +51,9 @@ const DispatchSchema = new mongoose.Schema(
         amount: { type: Number, default: 0 },
         customer_name: { type: String },
         paid_at: { type: Date, default: Date.now },
+        // Set when the sale was made in the Dan & Dor app and brought in by
+        // the field link, so the app can tell which of its sales are on here.
+        app_sale_id: { type: String },
         _id: false,
       },
     ],

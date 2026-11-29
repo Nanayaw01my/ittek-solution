@@ -297,6 +297,8 @@ app.use('/api/settings', require('./routes/settings'));
 app.use('/api/notifications', require('./routes/notifications'));
 app.use('/api/audit-logs', require('./routes/auditLogs'));
 app.use('/api/sync', require('./routes/sync'));
+// The Dan & Dor phone app: field sheets out, agents' sales in.
+app.use('/api/field-link', require('./routes/fieldLink'));
 app.use('/api/refunds', require('./routes/refunds'));
 app.use('/api/loyalty', require('./routes/loyalty'));
 app.use('/api/layaways', require('./routes/layaways'));
@@ -478,6 +480,7 @@ const startServer = async () => {
     await connectDB();
     await ensureSuperAdmin();
     startSchedulers();
+    require('./utils/fieldLink').startFieldLink();
   } catch (error) {
     console.error('Startup error:', error.message);
   }
