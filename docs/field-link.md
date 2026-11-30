@@ -22,6 +22,16 @@ here, and the sheet stays the truth about what each agent holds.
    agent collects — and each later installment the agent records in the app is
    added to that debt as a payment. Nothing is applied twice (`AppFieldSale`).
 
+## One Staff ID in both systems
+
+On **Issue goods**, choose **Dan & Dor DSR** and pick the person from the list.
+The list comes from the phone app (`GET /api/v1/staff`), labelled by each
+DSR's Staff ID (the one they log in with, e.g. `Tri004`). The sheet keeps that
+ID (`agent_staff_id`), the app puts the goods on that DSR by it, and sales
+from the app find the sheet by it, so the name or phone can be written any
+way. An older sheet in the same name gets the ID the next time goods are
+added to it. The option only shows when `FIELD_LINK_APP_KEY` works.
+
 ## Settings (Render → Environment)
 
 | Here (ITTEK) | Value |

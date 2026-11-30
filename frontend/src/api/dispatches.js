@@ -19,6 +19,8 @@ export const getFieldAgents = () => api.get('/dispatches/agents')
  * login — the plain names used on past sheets, offered as suggestions.
  */
 export const getOutsideSellers = () => api.get('/dispatches/outside-sellers')
+/** Dan & Dor DSRs with their Staff IDs, from the phone app. */
+export const getDandorStaff = () => api.get('/dispatches/dandor-staff')
 export const getDispatch = (id) => api.get(`/dispatches/${id}`)
 export const createDispatch = (data) => api.post('/dispatches', data)
 export const returnDispatchItems = (id, data) => api.put(`/dispatches/${id}/return`, data)

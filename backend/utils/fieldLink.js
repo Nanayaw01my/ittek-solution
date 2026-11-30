@@ -80,6 +80,7 @@ const listDispatches = async (req, res) => {
           phone: d.agent_phone || null,
           email: d.agent_user_id?.email || null,
           username: d.agent_user_id?.username || null,
+          staff_id: d.agent_staff_id || null,
         },
         app_sale_ids: (d.sales || []).map((s) => s.app_sale_id).filter(Boolean),
         items: d.items.map((i) => {
@@ -143,9 +144,14 @@ const findLine = (sheets, sale) => {
   const phone = normaliseGhanaPhone(sale.dsr?.phone || '') || null;
   const name = norm(sale.dsr?.name);
   const email = norm(sale.dsr?.email);
-  const isAgent = (d) => (phone && normaliseGhanaPhone(d.agent_phone || '') === phone)
-    || (name && norm(d.agent_name) === name)
-    || (email && norm(d.agent_user_id?.email) === email);
+  const sid = norm(sale.dsr?.staff_id);
+  const isAgent = (d) => {
+    // The shared Staff ID settles it when both sides have one.
+    if (sid && d.agent_staff_id) return norm(d.agent_staff_id) === sid;
+    return Boolean((phone && normaliseGhanaPhone(d.agent_phone || '') === phone)
+      || (name && norm(d.agent_name) === name)
+      || (email && norm(d.agent_user_id?.email) === email));
+  };
   const isProduct = (i) => (sale.product_external_id && String(i.product_id) === String(sale.product_external_id))
     || (sale.sku && (i.variant_sku === sale.sku || i.barcode === sale.sku))
     || norm(i.variant_name ? `${i.product_name} (${i.variant_name})` : i.product_name) === norm(sale.product)
@@ -157,6 +163,32 @@ const findLine = (sheets, sale) => {
     if (item) return { dispatch: d, item };
   }
   return null;
+};
+
+// ── 3. The app's DSRs, for the "Issue goods" screen ────────────────────────
+
+let staffCache = { at: 0, list: null };
+/**
+ * Dan & Dor's active DSRs with their Staff IDs, from the app. Kept for five
+ * minutes so opening the issue screen does not call the app every time.
+ */
+const appStaff = async ({ fresh = false } = {}) => {
+  if (!APP_KEY()) {
+    const e = new Error('The Dan & Dor link has no key. Set FIELD_LINK_APP_KEY on the server.'); e.status = 503; throw e;
+  }
+  if (!fresh && staffCache.list && Date.now() - staffCache.at < 5 * 60 * 1000) return staffCache.list;
+  const body = await appGet('/staff');
+  staffCache = { at: Date.now(), list: Array.isArray(body.data) ? body.data : [] };
+  return staffCache.list;
+};
+
+/** GET /api/dispatches/dandor-staff */
+const listAppStaff = async (req, res) => {
+  try {
+    return res.json({ success: true, data: await appStaff({ fresh: req.query.fresh === '1' }) });
+  } catch (err) {
+    return res.status(err.status || 502).json({ success: false, message: `Could not load the Dan & Dor DSRs: ${err.message}` });
+  }
 };
 
 const statusFor = (d) => {
@@ -312,4 +344,4 @@ const startFieldLink = () => {
   console.log('[field-link] pulling Dan & Dor app sales every 10 minutes.');
 };
 
-module.exports = { listDispatches, syncFromAppSales, startFieldLink, lastSync, keyAccepted, findLine };
+module.exports = { listDispatches, syncFromAppSales, startFieldLink, lastSync, keyAccepted, findLine, appStaff, listAppStaff };
