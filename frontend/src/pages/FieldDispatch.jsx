@@ -91,14 +91,18 @@ function NewDispatchModal({ onClose }) {
    * The sheet carries that ID, so the goods appear on the right DSR's phone
    * without anybody matching names. Hidden when the link is not set up.
    */
-  const { data: dandorData } = useQuery({
+  const { data: dandorData, error: dandorError, isLoading: dandorLoading } = useQuery({
     queryKey: ['dandor-staff'],
     queryFn: () => getDandorStaff().then((r) => r.data),
     retry: false,
     staleTime: 5 * 60 * 1000,
   })
   const dandorStaff = Array.isArray(dandorData) ? dandorData : []
-  const linkOn = dandorStaff.length > 0
+  // Always offered, so a broken link says why instead of hiding the button.
+  const linkOn = true
+  const dandorProblem = dandorError
+    ? (dandorError.response?.data?.message || dandorError.message || 'Could not load the Dan & Dor DSRs.')
+    : (!dandorLoading && dandorStaff.length === 0 ? 'The Dan & Dor app sent no DSRs with a Staff ID.' : null)
   const pickDsr = (id) => {
     setDsrId(id)
     const d = dandorStaff.find((x) => x.staff_id === id)
@@ -225,7 +229,13 @@ function NewDispatchModal({ onClose }) {
                     </option>
                   ))}
                 </select>
-                <p className="text-[11px] text-gray-500 mt-1">The goods appear on their phone within 10 minutes.</p>
+                {dandorLoading ? (
+                  <p className="text-[11px] text-gray-500 mt-1">Loading the DSRs from the Dan & Dor app…</p>
+                ) : dandorProblem ? (
+                  <p className="text-xs text-red-600 mt-1">{dandorProblem}</p>
+                ) : (
+                  <p className="text-[11px] text-gray-500 mt-1">The goods appear on their phone within 10 minutes.</p>
+                )}
               </>
             ) : who === 'staff' ? (
               <>

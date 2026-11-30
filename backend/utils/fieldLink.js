@@ -187,7 +187,11 @@ const listAppStaff = async (req, res) => {
   try {
     return res.json({ success: true, data: await appStaff({ fresh: req.query.fresh === '1' }) });
   } catch (err) {
-    return res.status(err.status || 502).json({ success: false, message: `Could not load the Dan & Dor DSRs: ${err.message}` });
+    let why = err.message;
+    if (/No such API endpoint/i.test(why)) why = 'the Dan & Dor app (dandorsolar.site) needs redeploying to share its DSR list.';
+    else if (/needs "products:read"/i.test(why)) why = 'the Dan & Dor key on this server needs "Read products" ticked in the app\'s API keys.';
+    else if (/not valid|switched off/i.test(why)) why = 'the Dan & Dor key on this server (FIELD_LINK_APP_KEY or PHONE_APP_API_KEY) is wrong or switched off.';
+    return res.status(err.status || 502).json({ success: false, message: `Could not load the Dan & Dor DSRs: ${why}` });
   }
 };
 
