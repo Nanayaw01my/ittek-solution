@@ -31,16 +31,17 @@ const { normaliseGhanaPhone } = require('./phone');
  */
 
 const APP_BASE = () => (process.env.PHONE_APP_API_URL || 'https://dandorsolar.site/api/v1').replace(/\/+$/, '');
-const APP_KEY = () => process.env.FIELD_LINK_APP_KEY || process.env.PHONE_APP_API_KEY || '';
+const APP_KEY = () => String(process.env.FIELD_LINK_APP_KEY || process.env.PHONE_APP_API_KEY || '').trim();
 const r2 = (n) => Number((Number(n) || 0).toFixed(2));
 
 // ── 1. The sheets, for the phone app ───────────────────────────────────────
 
 /** Same rule as the targets key: compared in constant time, never logged. */
 const keyAccepted = (req) => {
-  const expected = process.env.FIELD_LINK_API_KEY || '';
+  // Trimmed on both sides: a space pasted with the key on Render gave a 401.
+  const expected = String(process.env.FIELD_LINK_API_KEY || '').trim();
   if (!expected) return false;
-  const header = req.get('x-api-key') || (req.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  const header = String(req.get('x-api-key') || (req.get('authorization') || '').replace(/^Bearer\s+/i, '')).trim();
   if (!header) return false;
   const a = Buffer.from(String(header));
   const b = Buffer.from(expected);
@@ -54,7 +55,7 @@ const keyAccepted = (req) => {
  * sees a sheet close). Per line: issued, returned, sold here, and still out.
  */
 const listDispatches = async (req, res) => {
-  if (!process.env.FIELD_LINK_API_KEY) {
+  if (!String(process.env.FIELD_LINK_API_KEY || '').trim()) {
     return res.status(503).json({ success: false, message: 'The field link is not switched on. Set FIELD_LINK_API_KEY on the server.' });
   }
   if (!keyAccepted(req)) return res.status(401).json({ success: false, message: 'Bad or missing API key.' });
