@@ -281,8 +281,31 @@ const getDispatch = async (req, res) => {
  */
 const createDispatch = async (req, res) => {
   try {
-    const { agent_phone, destination, notes, items } = req.body;
-    let { agent_name, agent_user_id } = req.body;
+    const { destination, notes, items } = req.body;
+    let { agent_name, agent_user_id, agent_phone } = req.body;
+    let agentStaffId = null;
+
+    /**
+     * A Dan & Dor DSR, chosen by their Staff ID. The name and phone come from
+     * the phone app, so the sheet carries the same ID the app knows them by
+     * and the goods appear on that DSR's phone without anyone matching names.
+     */
+    if (req.body.agent_staff_id && !agent_user_id) {
+      const wanted = String(req.body.agent_staff_id).trim().toLowerCase();
+      let dsrs;
+      try {
+        dsrs = await require('../utils/fieldLink').appStaff();
+      } catch (e) {
+        return res.status(502).json({ success: false, message: `Could not check the Staff ID with the Dan & Dor app: ${e.message}` });
+      }
+      const dsr = dsrs.find((s) => String(s.staff_id || '').toLowerCase() === wanted);
+      if (!dsr) {
+        return res.status(400).json({ success: false, message: `${req.body.agent_staff_id} is not an active Dan & Dor DSR.` });
+      }
+      agentStaffId = dsr.staff_id;
+      agent_name = dsr.name;
+      if (!agent_phone && dsr.phone) agent_phone = dsr.phone;
+    }
 
     // Issued to a named field agent, so the sheet lands in that person's own
     // portal. The name is read from the account rather than taken from the
@@ -351,9 +374,13 @@ const createDispatch = async (req, res) => {
     // So stock for an agent who is still out is added to their open sheet.
     // `new_sheet` forces a separate one, for the time it really is a separate
     // trip.
+    // A DSR's sheet is found by Staff ID; an older sheet in the same name
+    // without one is theirs too, and gets the ID now.
     const openFilter = agent_user_id
       ? { agent_user_id }
-      : { agent_name: String(agent_name).trim() };
+      : agentStaffId
+        ? { $or: [{ agent_staff_id: agentStaffId }, { agent_name: String(agent_name).trim(), agent_staff_id: { $in: [null, ''] } }] }
+        : { agent_name: String(agent_name).trim() };
     const existing = req.body?.new_sheet
       ? null
       : await Dispatch.findOne({ ...openFilter, status: { $ne: 'closed' } })
@@ -388,6 +415,7 @@ const createDispatch = async (req, res) => {
         existing.notes = existing.notes ? `${existing.notes}\n${notes}` : notes;
       }
       if (agent_phone) existing.agent_phone = agent_phone;
+      if (agentStaffId && !existing.agent_staff_id) existing.agent_staff_id = agentStaffId;
 
       existing.top_ups.push({
         at: new Date(),
@@ -424,6 +452,7 @@ const createDispatch = async (req, res) => {
           agent_name: String(agent_name).trim(),
           agent_phone,
           agent_user_id: agent_user_id || undefined,
+          agent_staff_id: agentStaffId || undefined,
           destination,
           notes,
           items: dispatchItems,
@@ -766,6 +795,7 @@ const getDispatchSheet = async (req, res) => {
       title: `FIELD DISPATCH — ${dispatch.dispatch_no}`,
       subtitle: [
         `Agent: ${dispatch.agent_name}`,
+        dispatch.agent_staff_id && `Staff ID: ${dispatch.agent_staff_id}`,
         dispatch.agent_phone && `Tel: ${dispatch.agent_phone}`,
         dispatch.destination && `Area: ${dispatch.destination}`,
         `Issued by: ${dispatch.issued_by?.username || '—'}`,

@@ -14,6 +14,7 @@ import { formatCurrency, getRoleLevel } from '../utils/helpers'
 import { openPdfInNewTab } from '../utils/openPdf'
 import { getProducts } from '../api/products'
 import {
+  getDandorStaff,
   getDispatches, getFieldAgents, getOutsideSellers, createDispatch, returnDispatchItems, payDispatchItems,
   closeDispatch, deleteDispatch, getDispatchSheet, getDispatchesByAgent,
 } from '../api/dispatches'
@@ -50,8 +51,9 @@ function NewDispatchModal({ onClose }) {
    * goes on it again, what was sold is rung up — so it is one sheet
    * either way, and only the name on it differs.
    */
-  const [who, setWho] = useState('staff')      // 'staff' | 'outside'
+  const [who, setWho] = useState('staff')      // 'staff' | 'dandor' | 'outside'
   const [agentId, setAgentId] = useState('')
+  const [dsrId, setDsrId] = useState('')       // a Dan & Dor Staff ID
   const [outsideName, setOutsideName] = useState('')
   const [agentPhone, setAgentPhone] = useState('')
   const [destination, setDestination] = useState('')
@@ -83,6 +85,25 @@ function NewDispatchModal({ onClose }) {
     queryFn: () => getOutsideSellers().then((r) => r.data),
   })
   const knownOutside = Array.isArray(outsideData) ? outsideData : []
+
+  /**
+   * Dan & Dor DSRs, from the phone app, with the Staff ID they log in with.
+   * The sheet carries that ID, so the goods appear on the right DSR's phone
+   * without anybody matching names. Hidden when the link is not set up.
+   */
+  const { data: dandorData } = useQuery({
+    queryKey: ['dandor-staff'],
+    queryFn: () => getDandorStaff().then((r) => r.data),
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  })
+  const dandorStaff = Array.isArray(dandorData) ? dandorData : []
+  const linkOn = dandorStaff.length > 0
+  const pickDsr = (id) => {
+    setDsrId(id)
+    const d = dandorStaff.find((x) => x.staff_id === id)
+    if (d?.phone) setAgentPhone(d.phone)
+  }
 
   const { data, isLoading } = useQuery({
     queryKey: ['dispatch-products', search],
@@ -123,6 +144,7 @@ function NewDispatchModal({ onClose }) {
       // One or the other, never both: the server reads the name off the
       // account whenever an id is given.
       agent_user_id: who === 'staff' ? agentId : undefined,
+      agent_staff_id: who === 'dandor' ? dsrId : undefined,
       agent_name: who === 'outside' ? outsideName.trim() : undefined,
       agent_phone: agentPhone || undefined,
       destination: destination || undefined,
@@ -152,7 +174,9 @@ function NewDispatchModal({ onClose }) {
     onError: (err) => toast.error(err.response?.data?.message || 'Could not issue the dispatch'),
   })
 
-  const namedSomebody = who === 'staff' ? Boolean(agentId) : outsideName.trim().length > 1
+  const namedSomebody = who === 'staff' ? Boolean(agentId)
+    : who === 'dandor' ? Boolean(dsrId)
+      : outsideName.trim().length > 1
   const canSubmit = namedSomebody && lines.length > 0 && overStocked.length === 0
     && lines.every((l) => Number(l.quantity) > 0)
 
@@ -165,13 +189,14 @@ function NewDispatchModal({ onClose }) {
           <label className="block text-xs font-semibold text-gray-600 mb-1.5">
             Who is taking the goods? *
           </label>
-          <div className="grid grid-cols-2 gap-2">
+          <div className={`grid gap-2 ${linkOn ? 'grid-cols-3' : 'grid-cols-2'}`}>
             {[
               { key: 'staff', label: 'Our staff', note: 'Goes out and comes back' },
+              linkOn && { key: 'dandor', label: 'Dan & Dor DSR', note: 'By Staff ID, shows on their phone' },
               { key: 'outside', label: 'Someone outside', note: 'Sells for us, no login' },
-            ].map((o) => (
+            ].filter(Boolean).map((o) => (
               <button key={o.key} type="button"
-                      onClick={() => { setWho(o.key); setAgentId(''); setOutsideName('') }}
+                      onClick={() => { setWho(o.key); setAgentId(''); setDsrId(''); setOutsideName('') }}
                       className={`px-3 py-2.5 rounded-xl border-2 text-left ${
                         who === o.key
                           ? 'bg-orange-500 text-white border-orange-500'
@@ -186,7 +211,23 @@ function NewDispatchModal({ onClose }) {
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
-            {who === 'staff' ? (
+            {who === 'dandor' ? (
+              <>
+                <label className="block text-xs font-semibold text-gray-600 mb-1">DSR (Staff ID) *</label>
+                <select
+                  value={dsrId} onChange={(e) => pickDsr(e.target.value)}
+                  className="w-full px-3 py-2 border border-gray-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-orange-500"
+                >
+                  <option value="">Choose the DSR</option>
+                  {dandorStaff.map((d) => (
+                    <option key={d.staff_id} value={d.staff_id}>
+                      {d.staff_id} · {d.name}{d.branch ? ` · ${d.branch}` : ''}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11px] text-gray-500 mt-1">The goods appear on their phone within 10 minutes.</p>
+              </>
+            ) : who === 'staff' ? (
               <>
                 <label className="block text-xs font-semibold text-gray-600 mb-1">Field agent *</label>
                 <select
@@ -402,7 +443,9 @@ function ReturnModal({ dispatch, onClose }) {
     <Modal isOpen onClose={onClose} title={`Returns — ${dispatch.dispatch_no}`} size="md">
       <div className="p-5 space-y-4">
         <div className="flex items-center justify-between">
-          <p className="text-sm text-gray-600">{dispatch.agent_name}</p>
+          <p className="text-sm text-gray-600">
+            {dispatch.agent_name}{dispatch.agent_staff_id ? ` · ${dispatch.agent_staff_id}` : ''}
+          </p>
           <button onClick={returnAll} className="text-xs font-bold text-orange-600 hover:underline">
             Everything came back
           </button>

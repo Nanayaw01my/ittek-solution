@@ -30,3 +30,14 @@ test('another agent\'s sheet and closed sheets are never used', () => {
   assert.strictEqual(findLine([sheet({ agent_name: 'Kofi', agent_phone: '0209999999' })], { dsr: { name: 'Wassah Samuel', phone: '0244000111' }, product_external_id: 'p1', qty: 1 }), null);
   assert.strictEqual(findLine([sheet({ status: 'closed' })], { dsr: { phone: '0244000111' }, product_external_id: 'p1', qty: 1 }), null);
 });
+
+test('the shared Staff ID finds the sheet even when the name and phone differ', () => {
+  const hit = findLine([sheet({ agent_staff_id: 'Tri004', agent_name: 'Sammy', agent_phone: '0200000000' })],
+    { dsr: { staff_id: 'TRI004', name: 'Wassah Samuel', phone: '0244000111' }, product_external_id: 'p1', qty: 1 });
+  assert.ok(hit);
+});
+
+test('a different Staff ID is never matched by name', () => {
+  assert.strictEqual(findLine([sheet({ agent_staff_id: 'Tri009' })],
+    { dsr: { staff_id: 'Tri004', name: 'Wassah Samuel' }, product_external_id: 'p1', qty: 1 }), null);
+});
