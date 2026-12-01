@@ -100,8 +100,23 @@ test('the screen sends one of the two, never both', () => {
 test('the sheet cannot be issued until somebody is named', () => {
   const page = fs.readFileSync(
     path.join(B, '..', 'frontend/src/pages/FieldDispatch.jsx'), 'utf8');
-  assert.ok(page.includes("const namedSomebody = who === 'staff' ? Boolean(agentId) : outsideName.trim().length > 1"),
-    'an empty name would take stock off the shelf against nobody');
+  /**
+   * Checked as behaviour rather than as one line of source: a third
+   * kind of recipient (a Dan & Dor DSR) was added later and the exact
+   * string stopped matching while the guard itself was fine. What has
+   * to hold is that EVERY way of naming somebody is required to name
+   * somebody — an empty one would take stock off the shelf against
+   * nobody.
+   */
+  const guard = page.slice(page.indexOf('const namedSomebody'), page.indexOf('const canSubmit'));
+  assert.ok(guard.includes("who === 'staff' ? Boolean(agentId)"),
+    'a staff member must be picked from the list');
+  assert.ok(/outsideName\.trim\(\)\.length > 1/.test(guard),
+    'an outside seller must be typed in');
+  for (const branch of guard.split(':').slice(1)) {
+    assert.ok(/Boolean\(|\.length > \d/.test(branch),
+      `a recipient branch does not check that anybody was named: ${branch.trim()}`);
+  }
   assert.ok(page.includes('const canSubmit = namedSomebody'),
     'and that check must gate the button');
 });
