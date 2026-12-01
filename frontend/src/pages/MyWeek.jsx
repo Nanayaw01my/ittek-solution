@@ -7,7 +7,8 @@ import LoadingSpinner from '../components/LoadingSpinner'
 import Modal from '../components/Modal'
 import { formatCurrency, formatDate } from '../utils/helpers'
 import useAuthStore from '../store/authStore'
-import { getMyWeek } from '../api/myWeek'
+import { getMyWeek, getMyMonth } from '../api/myWeek'
+import MonthSheet from '../components/MonthSheet'
 import { raiseComplaint } from '../api/complaints'
 
 /**
@@ -127,11 +128,29 @@ export default function MyWeek() {
   const { user } = useAuthStore()
   // Any date inside the week; the server works out the Monday.
   const [when, setWhen] = useState(() => new Date().toISOString().slice(0, 10))
+  /** "YYYY-MM". A month is not a moment in it, so it is not a date. */
+  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7))
+  /**
+   * Week or month, on one screen rather than two.
+   *
+   * Both are the same person's own figures printed on the same sheet
+   * through the same stylesheet; splitting them into separate pages
+   * would mean two of everything and two places for the printing to
+   * quietly break.
+   */
+  const [span, setSpan] = useState('week')
   const [complaining, setComplaining] = useState(false)
 
   const { data, isLoading } = useQuery({
     queryKey: ['my-week', when],
     queryFn: () => getMyWeek(when).then((r) => r.data),
+    enabled: span === 'week',
+  })
+
+  const { data: monthData, isLoading: monthLoading } = useQuery({
+    queryKey: ['my-month', month],
+    queryFn: () => getMyMonth(month).then((r) => r.data),
+    enabled: span === 'month',
   })
 
   const shift = (days) => {
@@ -140,7 +159,15 @@ export default function MyWeek() {
     setWhen(d.toISOString().slice(0, 10))
   }
 
-  if (isLoading) return <LoadingSpinner />
+  /** Step a whole month, by the numbers rather than by adding days —
+   *  adding 30 to the 31st lands in the wrong month. */
+  const shiftMonth = (by) => {
+    const [y, mo] = month.split('-').map(Number)
+    const d = new Date(y, (mo - 1) + by, 1)
+    setMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
+  }
+
+  if (span === 'week' ? isLoading : monthLoading) return <LoadingSpinner />
   const w = data || {}
   const days = w.days || []
   const peak = Math.max(1, ...days.map((d) => d.takings))
@@ -171,15 +198,41 @@ export default function MyWeek() {
           #week-sheet .print-bar, #week-sheet .print-track {
             -webkit-print-color-adjust: exact; print-color-adjust: exact;
           }
+          /* The card's own padding is the page margin's job once the app
+             around it is gone, and 24mm of it was pushing the monthly
+             sheet's sign-off onto a second sheet of paper. */
+          #week-sheet { padding: 0 !important; }
+          /* A signature line orphaned from the report it signs off is
+             worse than a tight page. */
+          #week-sheet .sign-off { break-inside: avoid; page-break-inside: avoid; }
+          /* The gaps between sections are generous on a screen somebody
+             scrolls and expensive on a sheet somebody pays for: the
+             month's sheet was running forty pixels onto a second page,
+             which is a whole sheet of paper per attendant per month. */
+          #week-sheet .mb-5 { margin-bottom: 0.7rem !important; }
         }
       `}</style>
 
       <div className="no-print">
         <PageHeader
-          title="My Week"
-          subtitle="Your own figures, Monday to Sunday"
+          title={span === 'week' ? 'My Week' : 'My Month'}
+          subtitle={span === 'week'
+            ? 'Your own figures, Monday to Sunday'
+            : 'Your own figures for the month, to print and hand in'}
           action={
             <div className="flex items-center gap-2">
+              <div className="flex gap-1 bg-gray-100 p-1 rounded-xl">
+                {[['week', 'Week'], ['month', 'Month']].map(([key, label]) => (
+                  <button
+                    key={key}
+                    onClick={() => setSpan(key)}
+                    className={`px-3 py-1.5 rounded-lg text-sm font-bold transition-colors ${
+                      span === key ? 'bg-white text-orange-600 shadow-sm' : 'text-gray-600'}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
               <button
                 onClick={() => setComplaining(true)}
                 className="flex items-center gap-2 px-3 py-2 text-sm font-semibold text-gray-700 border border-gray-200 rounded-xl hover:bg-gray-50"
@@ -197,19 +250,34 @@ export default function MyWeek() {
         />
 
         <div className="flex items-center gap-2 mb-4">
-          <button onClick={() => shift(-7)} className="p-2 border border-gray-200 rounded-xl hover:bg-gray-50">
+          <button
+            onClick={() => (span === 'week' ? shift(-7) : shiftMonth(-1))}
+            aria-label={span === 'week' ? 'Previous week' : 'Previous month'}
+            className="p-2 border border-gray-200 rounded-xl hover:bg-gray-50"
+          >
             <FiChevronLeft size={16} />
           </button>
           <span className="text-sm font-semibold text-gray-700">
-            {w.week_start ? `${formatDate(w.week_start)} — ${formatDate(w.week_end)}` : ''}
+            {span === 'week'
+              ? (w.week_start ? `${formatDate(w.week_start)} — ${formatDate(w.week_end)}` : '')
+              : (monthData?.month_label || '')}
           </span>
-          <button onClick={() => shift(7)} className="p-2 border border-gray-200 rounded-xl hover:bg-gray-50">
+          <button
+            onClick={() => (span === 'week' ? shift(7) : shiftMonth(1))}
+            aria-label={span === 'week' ? 'Next week' : 'Next month'}
+            className="p-2 border border-gray-200 rounded-xl hover:bg-gray-50"
+          >
             <FiChevronRight size={16} />
           </button>
         </div>
       </div>
 
+      {/* The month sheet is its own component but keeps the week's id,
+          so the one print stylesheet above covers both. */}
+      {span === 'month' && <MonthSheet data={monthData} who={user?.username} />}
+
       {/* ── the sheet ───────────────────────────────────────────────── */}
+      {span === 'week' && (
       <div id="week-sheet" className="bg-white border border-gray-200 rounded-2xl p-6">
         <div className="flex items-start justify-between border-b border-gray-200 pb-3 mb-4">
           <div>
@@ -319,6 +387,7 @@ export default function MyWeek() {
           Printed {formatDate(new Date())} · ITTEK Solution
         </p>
       </div>
+      )}
 
       {complaining && <ComplaintModal onClose={() => setComplaining(false)} />}
     </div>
