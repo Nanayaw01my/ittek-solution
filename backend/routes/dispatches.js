@@ -8,6 +8,7 @@ const {
   returnDispatchItems, payDispatchItems, closeDispatch, deleteDispatch, getDispatchSheet,
   getDispatchesByAgent,
 } = require('../controllers/dispatchesController');
+const { listAppStaff } = require('../utils/fieldLink');
 
 // Open to everyone who can sign in, but not equally: a field agent sees only
 // their own sheets and can neither issue one nor take money for it.
@@ -40,6 +41,8 @@ router.get('/by-agent', getDispatchesByAgent);
 router.get('/agents', shopStaffOnly, getFieldAgents);
 // Traders and stall holders who sell for the shop and have no login.
 router.get('/outside-sellers', shopStaffOnly, getOutsideSellers);
+// Dan & Dor DSRs with their Staff IDs, from the phone app.
+router.get('/dandor-staff', shopStaffOnly, listAppStaff);
 router.post('/', shopStaffOnly, auditLog('CREATE_DISPATCH'), createDispatch);
 router.get('/:id', getDispatch);
 router.get('/:id/sheet', getDispatchSheet);

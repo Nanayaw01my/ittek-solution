@@ -39,6 +39,9 @@ const DispatchSchema = new mongoose.Schema(
     // Set when the agent is also a system user; free-text agent_name covers
     // the field hands who are not.
     agent_user_id: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    // A Dan & Dor DSR's Staff ID (e.g. Tri004), the same number in both
+    // systems: the phone app puts this sheet's stock on that DSR by it.
+    agent_staff_id: { type: String, trim: true, index: true },
     destination: { type: String, trim: true },
     notes: { type: String, trim: true },
     items: [DispatchItemSchema],
@@ -51,6 +54,9 @@ const DispatchSchema = new mongoose.Schema(
         amount: { type: Number, default: 0 },
         customer_name: { type: String },
         paid_at: { type: Date, default: Date.now },
+        // Set when the sale was made in the Dan & Dor app and brought in by
+        // the field link, so the app can tell which of its sales are on here.
+        app_sale_id: { type: String },
         _id: false,
       },
     ],
