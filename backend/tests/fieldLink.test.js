@@ -41,3 +41,18 @@ test('a different Staff ID is never matched by name', () => {
   assert.strictEqual(findLine([sheet({ agent_staff_id: 'Tri009' })],
     { dsr: { staff_id: 'Tri004', name: 'Wassah Samuel' }, product_external_id: 'p1', qty: 1 }), null);
 });
+
+const { lineSearch } = require('../utils/fieldLink');
+
+test('a waiting sale says why: no sheet for the DSR', () => {
+  const r = lineSearch([sheet()], { dsr: { name: 'Kofi', staff_id: 'Tri009', phone: '0200000000' }, product: 'x', qty: 1 });
+  assert.strictEqual(r.hit, null);
+  assert.match(r.reason, /No open Field Dispatch sheet for Kofi \(Tri009\)/);
+});
+
+test('a waiting sale says why: product not on the sheet, or not enough out', () => {
+  const s1 = lineSearch([sheet({ dispatch_no: 'FD-1' })], { dsr: { phone: '0244000111', name: 'Wassah Samuel' }, product: 'Inverter', product_external_id: 'p9', qty: 1 });
+  assert.match(s1.reason, /Inverter is not on Wassah Samuel's sheet FD-1/);
+  const s2 = lineSearch([sheet()], { dsr: { phone: '0244000111', name: 'Wassah Samuel' }, product: '100W Solar Panel', product_external_id: 'p1', qty: 5 });
+  assert.match(s2.reason, /Only 3 100W Solar Panel still out/);
+});

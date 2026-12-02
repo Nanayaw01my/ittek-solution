@@ -19,6 +19,9 @@ export const getFieldAgents = () => api.get('/dispatches/agents')
  * login — the plain names used on past sheets, offered as suggestions.
  */
 export const getOutsideSellers = () => api.get('/dispatches/outside-sellers')
+/** The Dan & Dor app link: last pull of app sales, and what is waiting. */
+export const getFieldLinkStatus = () => api.get('/field-link/status')
+export const runFieldLinkSync = () => api.post('/field-link/sync')
 /** Dan & Dor DSRs with their Staff IDs, from the phone app. */
 export const getDandorStaff = () => api.get('/dispatches/dandor-staff')
 export const getDispatch = (id) => api.get(`/dispatches/${id}`)
