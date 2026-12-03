@@ -364,6 +364,18 @@ export default function Targets() {
                  maySet={data?.may_set !== false}
                  onSave={(payload, done) => save.mutate(payload, { onSuccess: done })} />
           ))}
+
+          {/*
+            Said on the screen, because the figure is otherwise puzzling:
+            a head of IT who took a sheet out and sold a solar panel sees
+            that money under IT, and would reasonably wonder why.
+          */}
+          <p className="text-[12px] font-semibold text-gray-400 pt-1">
+            Counter sales are not part of a target — only goods sold off a
+            field dispatch sheet. When a head of department takes a sheet out
+            himself, everything he sells on it counts towards his own
+            department, whatever the goods were.
+          </p>
         </div>
       )}
     </div>

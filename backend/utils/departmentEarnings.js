@@ -5,6 +5,7 @@ const Category = require('../models/Category');
 const Refund = require('../models/Refund');
 const Dispatch = require('../models/Dispatch');
 const Installation = require('../models/Installation');
+const User = require('../models/User');
 const { classify, ASPECT_KEYS } = require('../config/aspects');
 
 /**
@@ -45,6 +46,69 @@ const monthRange = (year, month) => ({
 const blank = () => ({ revenue: 0, refunded: 0, net: 0, pieces: 0, sales: new Set() });
 
 /**
+ * Whose target a field sheet's takings belong to.
+ *
+ * The shop's rule: when a head of department goes out on the road
+ * himself, everything he sells that trip is his, whatever it was. If
+ * the head of IT takes a sheet out and sells a solar panel, that
+ * GH₵1,200 counts towards IT — he went out and he sold it. Goods taken
+ * out by anybody else are credited the usual way, to the department
+ * the product belongs to.
+ *
+ * It only applies to a head who runs exactly one department. Somebody
+ * running two has no single target for the money to land in, and
+ * guessing between them would put a figure in a place nobody could
+ * account for — those sheets fall back to the product.
+ *
+ * @returns Map of dispatch id -> department key
+ */
+/**
+ * The one department a head runs, or null.
+ *
+ * Null for somebody running two: there is no single target for the
+ * money to land in, and guessing between them puts a figure somewhere
+ * nobody can account for. Null for a head running none, and null for
+ * 'other', which is a bookkeeping bucket rather than a department
+ * anybody is measured on.
+ */
+const departmentOfHead = (user) => {
+  if (!user) return null;
+  if (user.role !== 'Head of Department') return null;
+  const runs = (user.departments || [])
+    .map((d) => String(d).toLowerCase().trim())
+    .filter((d) => ASPECT_KEYS.includes(d) && d !== 'other');
+  return runs.length === 1 ? runs[0] : null;
+};
+
+const sheetOwners = async (sheets) => {
+  const agentIds = [...new Set(
+    sheets.map((d) => d.agent_user_id).filter(Boolean).map(String)
+  )].filter((id) => mongoose.isValidObjectId(id));
+
+  if (agentIds.length === 0) return new Map();
+
+  const heads = await User.find({
+    _id: { $in: agentIds },
+    role: 'Head of Department',
+  }).select('departments').lean();
+
+  const deptOf = new Map();
+  for (const head of heads) {
+    const dept = departmentOfHead({ ...head, role: 'Head of Department' });
+    if (dept) deptOf.set(String(head._id), dept);
+  }
+
+  const owners = new Map();
+  for (const sheet of sheets) {
+    const dept = sheet.agent_user_id ? deptOf.get(String(sheet.agent_user_id)) : null;
+    if (dept) owners.set(String(sheet._id), dept);
+  }
+  return owners;
+};
+
+
+
+/**
  * Everything, per department, for one month.
  *
  * One pass over the month's sales, which is the same work the Business
@@ -63,12 +127,29 @@ const earningsFor = async (year, month) => {
    * field trade.
    */
   const sheets = await Dispatch.find({ 'sales.0': { $exists: true } })
-    .select('sales.sale_id')
+    .select('sales.sale_id agent_user_id')
     .lean();
 
   const fieldSaleIds = sheets
     .flatMap((d) => (d.sales || []).map((x) => x.sale_id))
     .filter(Boolean);
+
+  /**
+   * Sheets a head of department took out himself, and which department
+   * each belongs to. Everything sold off one of those is that head's,
+   * whatever the goods were.
+   */
+  const owners = await sheetOwners(sheets);
+
+  /** Which sheet each sale came off, so the rule can be applied to it. */
+  const saleOwner = new Map();
+  for (const sheet of sheets) {
+    const dept = owners.get(String(sheet._id));
+    if (!dept) continue;
+    for (const entry of sheet.sales || []) {
+      if (entry.sale_id) saleOwner.set(String(entry.sale_id), dept);
+    }
+  }
 
   const sales = fieldSaleIds.length === 0 ? [] : await Sale.find({
     _id: { $in: fieldSaleIds },
@@ -95,10 +176,18 @@ const earningsFor = async (year, month) => {
   const saleAspect = new Map();
 
   for (const sale of sales) {
+    /**
+     * A head of department out on the road owns the whole sheet, so
+     * every line on this sale is his department's and the product is
+     * not consulted.
+     */
+    const ownedBy = saleOwner.get(String(sale._id)) || null;
+
     for (const item of sale.items || []) {
       const product = prodById.get(String(item.product_id)) || { name: item.product_name };
       const category = product.category_id ? catById.get(String(product.category_id)) : null;
-      const { aspect } = classify({ ...product, product_name: item.product_name }, category);
+      const aspect = ownedBy
+        || classify({ ...product, product_name: item.product_name }, category).aspect;
 
       const row = byAspect.get(aspect) || byAspect.get('other');
       row.revenue += Number(item.total) || 0;
@@ -113,7 +202,13 @@ const earningsFor = async (year, month) => {
        */
       const held = saleAspect.get(String(sale._id));
       const value = Number(item.total) || 0;
-      if (!held || value > held.value) saleAspect.set(String(sale._id), { aspect, value });
+      // A sheet with an owner needs no deciding: the refund goes back
+      // where the money went, to him.
+      if (ownedBy) {
+        saleAspect.set(String(sale._id), { aspect: ownedBy, value: Infinity });
+      } else if (!held || value > held.value) {
+        saleAspect.set(String(sale._id), { aspect, value });
+      }
     }
   }
 
@@ -150,8 +245,17 @@ const earningsFor = async (year, month) => {
  */
 const stillOutFor = async () => {
   const sheets = await Dispatch.find({ status: { $ne: 'closed' } })
-    .select('items')
+    .select('items agent_user_id')
     .lean();
+
+  /**
+   * The same rule as the takings: a head of department out on the road
+   * owns the whole sheet. Goods in his boot are his department's,
+   * whatever they are — the two halves of the screen have to agree, or
+   * a head sees stock out against Solar and money against IT for the
+   * one trip.
+   */
+  const owners = await sheetOwners(sheets);
 
   const ids = [...new Set(
     sheets.flatMap((d) => (d.items || []).map((i) => i.product_id).filter(Boolean)).map(String)
@@ -175,7 +279,8 @@ const stillOutFor = async () => {
 
       const product = prodById.get(String(item.product_id)) || { name: item.product_name };
       const category = product.category_id ? catById.get(String(product.category_id)) : null;
-      const { aspect } = classify({ ...product, product_name: item.product_name }, category);
+      const aspect = owners.get(String(sheet._id))
+        || classify({ ...product, product_name: item.product_name }, category).aspect;
       out.set(aspect, (out.get(aspect) || 0) + left * (Number(item.unit_price) || 0));
     }
   }
@@ -203,4 +308,5 @@ const installationsFor = async (year, month) => {
 
 module.exports = {
   earningsFor, stillOutFor, installationsFor, monthRange, money,
+  departmentOfHead,
 };
