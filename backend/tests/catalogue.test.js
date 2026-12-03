@@ -17,10 +17,19 @@ const generator = fs.readFileSync(
 
 /** Just the catalogue's own source, so a match elsewhere cannot pass for it. */
 const catalogueSource = generator.slice(generator.indexOf('const generateCatalogue'));
-const catalogueHandler = controller.slice(
-  controller.indexOf('const getCatalogue'),
-  controller.indexOf('GET /api/reports/day-end')
-);
+/**
+ * Just this handler. The end boundary was the day-end comment, which
+ * sat several handlers further down the file — so when two more were
+ * added above it, this slice quietly grew to cover them and the test
+ * started failing on somebody else's code. It now stops at the end of
+ * getCatalogue itself.
+ */
+const sliceHandler = (src, name) => {
+  const from = src.indexOf(`const ${name} = async`);
+  const after = src.indexOf('\n};', from);
+  return src.slice(from, after === -1 ? undefined : after + 3);
+};
+const catalogueHandler = sliceHandler(controller, 'getCatalogue');
 
 test('the catalogue produces a PDF', async () => {
   const pdf = await generateCatalogue([

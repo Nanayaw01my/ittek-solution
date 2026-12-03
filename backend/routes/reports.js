@@ -7,7 +7,7 @@ const {
   getPriceList, getCatalogue, getSalesTrend,
   getDailySales, getSalesByUser, getTopProducts, getProfitLoss,
   getDebtors, getStockValuation, getExpenseBreakdown, exportData, exportReportPdf,
-  getDayEndReport, getSalesSheet,
+  getDayEndReport, getSalesSheet, getProductsSold,
   getFinancialOverview, getCashFlow,
 } = require('../controllers/reportsController');
 
@@ -57,5 +57,9 @@ router.get('/day-end', authenticate, requireLevel(3), getDayEndReport);
 // the handler checks it again, because this one document is the shop's
 // whole trading record for a period.
 router.get('/sales-sheet', authenticate, requireLevel(3), getSalesSheet);
+
+// The goods themselves over the same stretch of days, rather than the
+// receipts. Same two roles, checked again in the handler.
+router.get('/products-sold', authenticate, requireLevel(3), getProductsSold);
 
 module.exports = router;

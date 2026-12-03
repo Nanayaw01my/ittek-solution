@@ -15,6 +15,9 @@ const {
 const Settings = require('../models/Settings');
 const Category = require('../models/Category');
 const { ASPECTS, classify } = require('../config/aspects');
+
+/** The shop's name for a side of the business, from its key. */
+const labelOf = (key) => (ASPECTS.find((a) => a.key === key) || {}).label || key;
 const { DEFAULT_RETURNS_POLICY } = require('../config/receiptPolicy');
 const { phoneIncomeFor, PHONE_NOTE } = require('../utils/phoneIncome');
 const { maySeeSalesSheet } = require('../config/salesSheet');
@@ -1621,6 +1624,263 @@ const getSalesSheet = async (req, res) => {
 };
 
 /**
+ * GET /api/reports/products-sold?startDate=&endDate=
+ *
+ * What the shop actually sold between two chosen dates — the goods
+ * themselves, not the transactions.
+ *
+ * The sales sheet lists sales: one row per till receipt, which answers
+ * "what went through on Tuesday". This answers the other question an
+ * owner asks at the end of a period: how many panels did we move, how
+ * many bulbs, and what did each line bring in. It is the sheet read
+ * before an order goes to a supplier.
+ *
+ * Returns are netted off by the piece. A line showing forty sold when
+ * six came back is a line somebody will order forty of again.
+ *
+ * Deliberately no cost price and no margin: this is the trading
+ * record, and the shop's margins live on the Financial screen behind
+ * their own rights.
+ */
+const getProductsSold = async (req, res) => {
+  try {
+    if (!maySeeSalesSheet(req.user?.role)) {
+      return res.status(403).json({
+        success: false,
+        message: 'The products-sold sheet is for the CEO and the Super Admin.',
+      });
+    }
+
+    const { startDate, endDate } = req.query;
+
+    const now = new Date();
+    const start = startDate
+      ? new Date(new Date(startDate).setHours(0, 0, 0, 0))
+      : new Date(now.getFullYear(), now.getMonth(), 1);
+    const end = endDate
+      ? new Date(new Date(endDate).setHours(23, 59, 59, 999))
+      : new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      return res.status(400).json({ success: false, message: 'Those dates could not be read.' });
+    }
+    if (start > end) {
+      return res.status(400).json({
+        success: false,
+        message: 'The first date is after the last one.',
+      });
+    }
+
+    const [sales, refunds, settings, categories] = await Promise.all([
+      /**
+       * A debt payment carries no goods — it is an older sale being
+       * paid for. Counting its items, if it has any, would sell the
+       * same panel twice.
+       */
+      Sale.find({
+        sale_date: { $gte: start, $lte: end },
+        payment_status: { $ne: 'debt_payment' },
+      })
+        .select('items sale_date')
+        .limit(8000)
+        .lean(),
+      Refund.find({ refund_date: { $gte: start, $lte: end }, status: 'approved' })
+        .select('items')
+        .limit(3000)
+        .lean(),
+      Settings.findOne().lean(),
+      Category.find({}).select('name aspect').lean(),
+    ]);
+
+    const catById = new Map(categories.map((c) => [String(c._id), c]));
+
+    /**
+     * Keyed on the product where there is one, and on the printed name
+     * where there is not. A product deleted since it was sold still
+     * sold, and dropping it would quietly shrink the totals.
+     */
+    const rows = new Map();
+    const keyOf = (item) => (item.product_id
+      ? `id:${String(item.product_id)}`
+      : `name:${item.variant_name ? `${item.product_name} — ${item.variant_name}` : item.product_name}`);
+
+    const bucket = (item) => {
+      const key = keyOf(item);
+      if (!rows.has(key)) {
+        rows.set(key, {
+          key,
+          product_id: item.product_id ? String(item.product_id) : null,
+          name: item.variant_name
+            ? `${item.product_name} — ${item.variant_name}`
+            : item.product_name,
+          pieces: 0,
+          value: 0,
+          returned: 0,
+          returned_value: 0,
+          sales: 0,
+        });
+      }
+      return rows.get(key);
+    };
+
+    for (const s of sales) {
+      for (const item of s.items || []) {
+        if (!item?.product_name) continue;
+        const row = bucket(item);
+        row.pieces += Number(item.quantity) || 0;
+        row.value += Number(item.total) || 0;
+        row.sales += 1;
+      }
+    }
+
+    for (const r of refunds) {
+      for (const item of r.items || []) {
+        if (!item?.product_name) continue;
+        const row = bucket(item);
+        row.returned += Number(item.quantity) || 0;
+        row.returned_value += Number(item.total) || 0;
+      }
+    }
+
+    // Which side of the business each line belongs to, for the grouping.
+    const ids = [...rows.values()].map((r) => r.product_id).filter(Boolean);
+    const products = ids.length
+      ? await Product.find({ _id: { $in: ids } }).select('name aspect category_id').lean()
+      : [];
+    const prodById = new Map(products.map((p) => [String(p._id), p]));
+
+    const money2 = (n) => Number((Number(n) || 0).toFixed(2));
+
+    const list = [...rows.values()].map((row) => {
+      const product = row.product_id ? prodById.get(row.product_id) : null;
+      const category = product?.category_id ? catById.get(String(product.category_id)) : null;
+      const { aspect } = classify(
+        product || { name: row.name, product_name: row.name }, category
+      );
+      return {
+        ...row,
+        aspect,
+        aspect_label: labelOf(aspect),
+        net_pieces: row.pieces - row.returned,
+        value: money2(row.value),
+        returned_value: money2(row.returned_value),
+        net_value: money2(row.value - row.returned_value),
+      };
+    });
+
+    /**
+     * Biggest earner first within each side of the business. Pieces
+     * would put a box of bulbs above a roof of panels, which is true
+     * of the shelf and useless to somebody deciding what to reorder.
+     */
+    const ORDER = ASPECTS.map((a) => a.key);
+    list.sort((a, b) => (ORDER.indexOf(a.aspect) - ORDER.indexOf(b.aspect))
+      || (b.net_value - a.net_value));
+
+    const sheetRows = [];
+    let currentAspect = null;
+    let groupPieces = 0;
+    let groupValue = 0;
+
+    const closeGroup = () => {
+      if (currentAspect === null) return;
+      sheetRows.push({
+        subtotal: true,
+        name: `${groupPieces} piece${groupPieces === 1 ? '' : 's'}`,
+        pieces: null, returned: null, net_pieces: null, sales: null,
+        net_value: groupValue,
+      });
+    };
+
+    for (const row of list) {
+      if (row.aspect !== currentAspect) {
+        closeGroup();
+        currentAspect = row.aspect;
+        groupPieces = 0;
+        groupValue = 0;
+        sheetRows.push({
+          heading: true,
+          name: row.aspect_label,
+          pieces: null, returned: null, net_pieces: null, sales: null, net_value: null,
+        });
+      }
+      sheetRows.push(row);
+      groupPieces += row.net_pieces;
+      groupValue = money2(groupValue + row.net_value);
+    }
+    closeGroup();
+
+    const totalPieces = list.reduce((t, r) => t + r.net_pieces, 0);
+    const totalValue = money2(list.reduce((t, r) => t + r.net_value, 0));
+    const totalReturned = list.reduce((t, r) => t + r.returned, 0);
+
+    const cash = (n) => `GHC ${money2(n).toLocaleString('en-GH', {
+      minimumFractionDigits: 2, maximumFractionDigits: 2,
+    })}`;
+    const longDay = (d) => new Date(d).toLocaleDateString('en-GB', {
+      weekday: 'long', day: '2-digit', month: 'long', year: 'numeric',
+    });
+    const sameDay = start.toDateString() === end.toDateString();
+
+    const pdf = await generateTableReport({
+      logoUrl: settings?.logo_url,
+      company: {
+        name: settings?.company_name,
+        address: settings?.company_address,
+        phone: settings?.company_phone,
+      },
+      title: 'PRODUCTS SOLD',
+      subtitle: sameDay ? longDay(start) : `${longDay(start)} to ${longDay(end)}`,
+      summary: [
+        { label: 'Products', value: String(list.length) },
+        { label: 'Pieces sold', value: String(totalPieces) },
+        { label: 'Pieces returned', value: String(totalReturned) },
+        { label: 'Value', value: cash(totalValue) },
+      ],
+      columns: [
+        {
+          key: 'name', label: 'PRODUCT', weight: 6.2,
+          format: (v, r) => (r.heading ? String(v).toUpperCase() : v),
+        },
+        {
+          key: 'pieces', label: 'SOLD', weight: 1.3, align: 'right',
+          format: (v) => (v === null || v === undefined ? '' : String(v)),
+        },
+        {
+          key: 'returned', label: 'BACK', weight: 1.3, align: 'right',
+          format: (v) => (v ? `(${v})` : ''),
+        },
+        {
+          key: 'net_pieces', label: 'NET', weight: 1.3, align: 'right',
+          format: (v) => (v === null || v === undefined ? '' : String(v)),
+        },
+        {
+          key: 'sales', label: 'TIMES', weight: 1.4, align: 'right',
+          format: (v) => (v === null || v === undefined ? '' : String(v)),
+        },
+        {
+          key: 'net_value', label: 'VALUE', weight: 2.4, align: 'right', bold: true,
+          format: (v) => (v === null || v === undefined ? ''
+            : (v < 0 ? `(${cash(Math.abs(v))})` : cash(v))),
+        },
+      ],
+      rows: sheetRows,
+      note: 'Every product sold between the dates shown, grouped by the side of '
+        + 'the business. "Back" is pieces returned on an approved refund, already '
+        + 'taken off the net and the value. Selling prices only.',
+    });
+
+    const stamp = `${start.toISOString().slice(0, 10)}_${end.toISOString().slice(0, 10)}`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="products-sold-${stamp}.pdf"`);
+    return res.end(pdf);
+  } catch (err) {
+    console.error('Products sold error:', err.message);
+    return res.status(500).json({ success: false, message: 'Could not generate the sheet.' });
+  }
+};
+
+/**
  * GET /api/reports/day-end?date=YYYY-MM-DD
  *
  * The sheet printed at closing: every sale and every refund for one day, set
@@ -1725,7 +1985,7 @@ const getDayEndReport = async (req, res) => {
 };
 
 module.exports = {
-  exportReportPdf, getDayEndReport, getSalesSheet,
+  exportReportPdf, getDayEndReport, getSalesSheet, getProductsSold,
   getPriceList,
   getCatalogue,
   getDashboardStats, getSalesTrend,

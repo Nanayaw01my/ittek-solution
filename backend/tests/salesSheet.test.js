@@ -18,10 +18,19 @@ const page = fs.readFileSync(
   path.join(__dirname, '..', '..', 'frontend', 'src', 'pages', 'Reports.jsx'), 'utf8'
 );
 
-const handler = controller.slice(
-  controller.indexOf('const getSalesSheet'),
-  controller.indexOf('GET /api/reports/day-end')
-);
+/**
+ * Each handler on its own. Ending a slice at a comment further down
+ * the file means the next handler somebody writes above that comment
+ * silently joins the slice — which is exactly how the catalogue test
+ * started failing on this one's code.
+ */
+const sliceHandler = (name) => {
+  const from = controller.indexOf(`const ${name} = async`);
+  const after = controller.indexOf('\n};', from);
+  return controller.slice(from, after === -1 ? undefined : after + 3);
+};
+
+const handler = sliceHandler('getSalesSheet');
 
 /**
  * The shop named two people. A level would have taken in the COO and
@@ -106,4 +115,68 @@ test('the summary carries what was sold, collected, refunded and kept', () => {
   for (const label of ['Sales', 'Sold', 'Debts collected', 'Refunded', 'Discounts given', 'Kept']) {
     assert.ok(handler.includes(`label: '${label}'`), `the summary is missing "${label}"`);
   }
+});
+
+// ── the goods themselves, rather than the receipts ──────────────────
+
+const products = sliceHandler('getProductsSold');
+
+/** The same two people; a hidden button is still not a permission. */
+test('the products-sold sheet is gated the same way, and checked again', () => {
+  assert.ok(products.includes('if (!maySeeSalesSheet(req.user?.role))'));
+  assert.ok(products.includes('res.status(403)'));
+  assert.match(routes, /router\.get\('\/products-sold', authenticate, requireLevel\(3\), getProductsSold\)/);
+});
+
+/**
+ * A debt payment is an older sale being paid for. If one carried items
+ * they would be counted a second time — the same panel sold twice.
+ */
+test('debt payments contribute no goods', () => {
+  assert.ok(products.includes("payment_status: { $ne: 'debt_payment' }"));
+});
+
+/**
+ * Forty sold with six returned is a line somebody will reorder forty
+ * of. Returns have to come off, in pieces and in money.
+ */
+test('returns are netted off, in pieces and in value', () => {
+  assert.ok(products.includes("status: 'approved'"),
+    'only an approved refund has actually brought goods back');
+  assert.ok(products.includes('row.returned += Number(item.quantity) || 0'));
+  assert.ok(products.includes('net_pieces: row.pieces - row.returned'));
+  assert.ok(products.includes('net_value: money2(row.value - row.returned_value)'));
+});
+
+/** A product deleted since it sold still sold. */
+test('a line survives its product record being deleted', () => {
+  assert.ok(products.includes("? `id:${String(item.product_id)}`"));
+  assert.ok(/name:\$\{item\.variant_name/.test(products) || products.includes('`name:${'),
+    'a sold item with no product id must still get a row, keyed on its name');
+});
+
+/** This is the trading record, not the margin report. */
+test('no cost price or margin reaches the products sheet', () => {
+  for (const word of ['cost_price', 'margin', 'profit']) {
+    assert.ok(!products.includes(word), `the products sheet must not read ${word}`);
+  }
+  assert.ok(products.includes('Selling prices only.'), 'and it should say so on the page');
+});
+
+/** Pieces would rank a box of bulbs above a roof of panels. */
+test('lines are ranked by value within each side of the business', () => {
+  assert.ok(products.includes('(b.net_value - a.net_value)'));
+  assert.ok(products.includes('ORDER.indexOf(a.aspect) - ORDER.indexOf(b.aspect)'));
+});
+
+test('the summary says products, pieces sold, pieces returned and value', () => {
+  for (const label of ['Products', 'Pieces sold', 'Pieces returned', 'Value']) {
+    assert.ok(products.includes(`label: '${label}'`), `the summary is missing "${label}"`);
+  }
+});
+
+/** Both sheets answer halves of one question, so they share the dates. */
+test('both sheets print from the one pair of dates on the screen', () => {
+  assert.ok(page.includes('printRange(getProductsSold'), 'the products button must use them');
+  assert.ok(page.includes('startDate: sheetFrom, endDate: sheetTo'));
 });

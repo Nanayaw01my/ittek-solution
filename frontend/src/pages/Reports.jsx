@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
-import { FiPrinter, FiFileText, FiTag, FiSunset, FiBookOpen } from 'react-icons/fi'
+import { FiPrinter, FiFileText, FiTag, FiSunset, FiBookOpen, FiPackage } from 'react-icons/fi'
 import {
   getDailySalesReport, getSalesByUserReport, getTopProductsReport,
   getProfitLossReport, getDebtorsReport, getStockValuationReport, exportReportPdf
@@ -9,7 +9,7 @@ import {
 import { formatCurrency, formatDate, getRoleLevel } from '../utils/helpers'
 import useAuthStore from '../store/authStore'
 import PageHeader from '../components/PageHeader'
-import { getPriceList, getDayEndReport, getCatalogue, getSalesSheet } from '../api/reports'
+import { getPriceList, getDayEndReport, getCatalogue, getSalesSheet, getProductsSold } from '../api/reports'
 import { maySeeSalesSheet } from '../config/pageAccess'
 import { openPdfInNewTab } from '../utils/openPdf'
 import DateRangePicker from '../components/DateRangePicker'
@@ -319,6 +319,31 @@ export default function Reports() {
   const [sheetTo, setSheetTo] = useState(format(new Date(), 'yyyy-MM-dd'))
   const [sheetLoading, setSheetLoading] = useState(false)
 
+  /**
+   * The same two dates for both sheets. They answer two halves of one
+   * question — what went through the till, and what left the shelves —
+   * and picking the dates twice to compare them would be a nuisance.
+   */
+  const [productsLoading, setProductsLoading] = useState(false)
+
+  const printRange = async (fetcher, name, setBusy) => {
+    if (sheetFrom > sheetTo) {
+      toast.error('The first date is after the last one.')
+      return
+    }
+    setBusy(true)
+    try {
+      await openPdfInNewTab(
+        () => fetcher({ startDate: sheetFrom, endDate: sheetTo }),
+        `${name}-${sheetFrom}_${sheetTo}.pdf`
+      )
+    } catch (err) {
+      toast.error(err.message || 'Could not build the sheet.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const handleSalesSheet = async () => {
     if (sheetFrom > sheetTo) {
       toast.error('The first date is after the last one.')
@@ -461,11 +486,13 @@ export default function Reports() {
             <div className="flex items-start gap-3">
               <FiFileText className="text-orange-500 flex-shrink-0 mt-0.5" size={18} />
               <div>
-                <h3 className="font-bold text-gray-800 text-sm">Sales Sheet</h3>
+                <h3 className="font-bold text-gray-800 text-sm">Sheets for a date range</h3>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  Every sale between two dates on A4, day by day with each day's
-                  total, who sold it and how it was paid. Refunds are listed at
-                  the foot and taken off.
+                  <b>Products sold</b> — the goods themselves, grouped by side of
+                  the business, with returns taken off.
+                  <br />
+                  <b>Sales</b> — one row per sale, day by day, with who sold it
+                  and how it was paid.
                 </p>
               </div>
             </div>
@@ -484,11 +511,20 @@ export default function Reports() {
                 className="px-3 py-2 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-orange-500"
               />
               <button
-                onClick={handleSalesSheet}
-                disabled={sheetLoading}
+                onClick={() => printRange(getProductsSold, 'products-sold', setProductsLoading)}
+                disabled={productsLoading}
+                title="What was sold, by product"
                 className="flex items-center gap-1.5 px-4 py-2 bg-orange-500 hover:bg-orange-600 disabled:opacity-60 text-white rounded-xl font-bold text-sm transition-colors"
               >
-                <FiPrinter size={15} /> {sheetLoading ? 'Preparing…' : 'Print'}
+                <FiPackage size={15} /> {productsLoading ? 'Preparing…' : 'Products sold'}
+              </button>
+              <button
+                onClick={handleSalesSheet}
+                disabled={sheetLoading}
+                title="Every sale, one row each"
+                className="flex items-center gap-1.5 px-4 py-2 border border-gray-200 hover:bg-gray-50 disabled:opacity-60 text-gray-700 rounded-xl font-bold text-sm transition-colors"
+              >
+                <FiPrinter size={15} /> {sheetLoading ? 'Preparing…' : 'Sales'}
               </button>
             </div>
           </div>

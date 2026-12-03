@@ -51,3 +51,10 @@ export const getDashboardOverview = () => api.get('/reports/overview')
  */
 export const getSalesSheet = (params) =>
   api.get('/reports/sales-sheet', { params, responseType: 'blob' })
+
+/**
+ * The goods sold between two chosen dates — products rather than
+ * receipts, with returns netted off. Same two roles as the sales sheet.
+ */
+export const getProductsSold = (params) =>
+  api.get('/reports/products-sold', { params, responseType: 'blob' })
