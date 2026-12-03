@@ -140,7 +140,13 @@ const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
 const METHOD = { cash: 'cash', momo: 'mobile_money', paystack: 'mobile_money', bank: 'mobile_money' };
 
 /** The sheet line this app sale came off: the agent's, with that product, enough still out. */
-const findLine = (sheets, sale) => {
+const findLine = (sheets, sale) => lineSearch(sheets, sale).hit;
+
+/**
+ * The same search, also saying why nothing fitted: the shop needs to know
+ * whether it is the DSR, the product or the quantity that does not match.
+ */
+const lineSearch = (sheets, sale) => {
   const phone = normaliseGhanaPhone(sale.dsr?.phone || '') || null;
   const name = norm(sale.dsr?.name);
   const email = norm(sale.dsr?.email);
@@ -156,13 +162,25 @@ const findLine = (sheets, sale) => {
     || (sale.sku && (i.variant_sku === sale.sku || i.barcode === sale.sku))
     || norm(i.variant_name ? `${i.product_name} (${i.variant_name})` : i.product_name) === norm(sale.product)
     || norm(i.product_name) === norm(sale.product);
-  for (const d of sheets) {
-    if (d.status === 'closed' || !isAgent(d)) continue;
-    const item = d.items.find((i) => isProduct(i)
-      && i.quantity_issued - (i.quantity_returned || 0) - (i.quantity_sold || 0) >= sale.qty);
-    if (item) return { dispatch: d, item };
+  const who = sale.dsr ? `${sale.dsr.name || 'the DSR'}${sale.dsr.staff_id ? ` (${sale.dsr.staff_id})` : ''}` : null;
+  if (!sale.dsr) return { hit: null, reason: 'Sold from the Dan & Dor office, not by a DSR, so there is no sheet to put it on.' };
+  const mine = sheets.filter((d) => d.status !== 'closed' && isAgent(d));
+  if (!mine.length) {
+    return { hit: null, reason: `No open Field Dispatch sheet for ${who}. Issue their goods as "Dan & Dor DSR" so the sheet carries their Staff ID.` };
   }
-  return null;
+  let most = 0;
+  let listed = false;
+  for (const d of mine) {
+    for (const i of d.items) {
+      if (!isProduct(i)) continue;
+      listed = true;
+      const out = i.quantity_issued - (i.quantity_returned || 0) - (i.quantity_sold || 0);
+      if (out >= sale.qty) return { hit: { dispatch: d, item: i }, reason: null };
+      most = Math.max(most, out);
+    }
+  }
+  if (!listed) return { hit: null, reason: `${sale.product} is not on ${who}'s sheet ${mine.map((d) => d.dispatch_no).join(', ')}.` };
+  return { hit: null, reason: `Only ${most} ${sale.product} still out on ${who}'s sheet; the app sold ${sale.qty}.` };
 };
 
 // ── 3. The app's DSRs, for the "Issue goods" screen ────────────────────────
@@ -231,14 +249,18 @@ const payDebt = async (debtId, pay, userId, saleNo) => {
  * sale — that one is listed and tried again next time.
  */
 const syncFromAppSales = async () => {
-  if (!APP_KEY()) return { ok: false, reason: 'No key. Set FIELD_LINK_APP_KEY (a Dan & Dor key with "Read products") on the server.' };
+  if (!APP_KEY()) {
+    lastReport = { ok: false, reason: 'No key. Set FIELD_LINK_APP_KEY (a Dan & Dor key with "Read products") on the server.', at: new Date(), applied: 0, payments_added: 0, waiting: [], errors: [] };
+    return lastReport;
+  }
   const from = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const report = { ok: true, applied: 0, payments_added: 0, waiting: [], errors: [] };
   let sales; let payments;
   try {
     [sales, payments] = await Promise.all([appAll('/product-sales', from), appAll('/product-payments', from)]);
   } catch (err) {
-    return { ok: false, reason: err.message };
+    lastReport = { ok: false, reason: err.message, at: new Date(), applied: 0, payments_added: 0, waiting: [], errors: [] };
+    return lastReport;
   }
   const paysBySale = new Map();
   for (const p of payments) {
@@ -265,9 +287,9 @@ const syncFromAppSales = async () => {
         continue;
       }
 
-      const hit = findLine(sheets, s);
+      const { hit, reason } = lineSearch(sheets, s);
       if (!hit) {
-        report.waiting.push({ sale: s.sale_no, dsr: s.dsr?.name || '?', product: s.product, qty: s.qty });
+        report.waiting.push({ sale: s.sale_no, date: s.date, dsr: s.dsr?.name || null, staff_id: s.dsr?.staff_id || null, product: s.product, qty: s.qty, total: s.total, reason });
         continue;
       }
       const { dispatch, item } = hit;
@@ -348,4 +370,6 @@ const startFieldLink = () => {
   console.log('[field-link] pulling Dan & Dor app sales every 10 minutes.');
 };
 
-module.exports = { listDispatches, syncFromAppSales, startFieldLink, lastSync, keyAccepted, findLine, appStaff, listAppStaff };
+const linkConfigured = () => Boolean(APP_KEY());
+
+module.exports = { listDispatches, syncFromAppSales, startFieldLink, lastSync, linkConfigured, keyAccepted, findLine, lineSearch, appStaff, listAppStaff };

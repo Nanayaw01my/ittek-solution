@@ -14,7 +14,7 @@ import { formatCurrency, getRoleLevel } from '../utils/helpers'
 import { openPdfInNewTab } from '../utils/openPdf'
 import { getProducts } from '../api/products'
 import {
-  getDandorStaff,
+  getDandorStaff, getFieldLinkStatus, runFieldLinkSync,
   getDispatches, getFieldAgents, getOutsideSellers, createDispatch, returnDispatchItems, payDispatchItems,
   closeDispatch, deleteDispatch, getDispatchSheet, getDispatchesByAgent,
 } from '../api/dispatches'
@@ -855,6 +855,73 @@ function AgentCard({
   )
 }
 
+/**
+ * Sales made in the Dan & Dor app, and whether they reached the books here.
+ *
+ * An app sale only becomes a sale here once it is found on that DSR's open
+ * sheet. Until then it waits — and without this card nobody could see that,
+ * or why. Managers and above.
+ */
+function AppSalesLink() {
+  const queryClient = useQueryClient()
+  const { data } = useQuery({
+    queryKey: ['field-link-status'],
+    queryFn: () => getFieldLinkStatus().then((r) => r.data),
+    refetchInterval: 60 * 1000,
+  })
+  const sync = useMutation({
+    mutationFn: () => runFieldLinkSync(),
+    onSuccess: (res) => {
+      const r = res.data || {}
+      toast.success(`${r.applied || 0} sale(s) and ${r.payments_added || 0} payment(s) brought in${r.waiting?.length ? ` · ${r.waiting.length} waiting` : ''}`)
+      queryClient.invalidateQueries({ queryKey: ['field-link-status'] })
+      queryClient.invalidateQueries({ queryKey: ['dispatches-by-agent'] })
+    },
+    onError: (err) => {
+      toast.error(err.response?.data?.message || 'Could not reach the Dan & Dor app')
+      queryClient.invalidateQueries({ queryKey: ['field-link-status'] })
+    },
+  })
+  if (!data?.configured) return null
+  const last = data.last
+  const waiting = last?.waiting || []
+  return (
+    <div className={`mb-4 rounded-2xl border p-4 ${last && !last.ok ? 'border-red-200 bg-red-50' : waiting.length ? 'border-amber-200 bg-amber-50' : 'border-gray-200 bg-white'}`}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-black text-gray-900">Dan &amp; Dor app sales</p>
+          <p className="text-xs text-gray-600 mt-0.5">
+            {!last ? 'Not checked yet since the server started. Checks every 10 minutes.'
+              : !last.ok ? `Last check failed: ${last.reason}`
+                : `Checked ${format(new Date(last.at), 'HH:mm')} · ${last.applied || 0} sale(s) brought in${waiting.length ? ` · ${waiting.length} waiting` : ' · nothing waiting'}`}
+          </p>
+        </div>
+        <button onClick={() => sync.mutate()} disabled={sync.isPending}
+                className="shrink-0 px-3 py-1.5 text-xs font-bold rounded-lg bg-orange-600 text-white disabled:opacity-60">
+          {sync.isPending ? 'Checking…' : 'Check now'}
+        </button>
+      </div>
+      {waiting.length > 0 && (
+        <div className="mt-3 space-y-2">
+          <p className="text-xs font-semibold text-amber-800">Not in today's sales yet — each needs the reason fixed, then Check now:</p>
+          {waiting.map((w) => (
+            <div key={w.sale} className="bg-white rounded-xl border border-amber-100 p-3 text-xs">
+              <p className="font-bold text-gray-900">
+                {w.qty} × {w.product}{w.total ? ` · ${formatCurrency(w.total)}` : ''}
+              </p>
+              <p className="text-gray-500">{w.sale}{w.dsr ? ` · ${w.dsr}${w.staff_id ? ` (${w.staff_id})` : ''}` : ''}{w.date ? ` · ${format(new Date(w.date), 'dd MMM HH:mm')}` : ''}</p>
+              {w.reason && <p className="text-amber-800 mt-1">{w.reason}</p>}
+            </div>
+          ))}
+        </div>
+      )}
+      {last?.errors?.length > 0 && (
+        <p className="mt-2 text-xs text-red-700">Errors: {last.errors.join(' · ')}</p>
+      )}
+    </div>
+  )
+}
+
 export default function FieldDispatch() {
   const queryClient = useQueryClient()
   const { user } = useAuthStore()
@@ -963,6 +1030,8 @@ export default function FieldDispatch() {
       >
         <RefreshButton keys={['dispatches', 'products']} />
       </PageHeader>
+
+      {getRoleLevel(user?.role) >= 2 && <AppSalesLink />}
 
       <div className="flex flex-wrap gap-1.5 mb-4">
         {[['', 'All agents'], ['carrying', 'Carrying goods'],

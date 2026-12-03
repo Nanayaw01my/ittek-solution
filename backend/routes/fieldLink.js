@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { authenticate } = require('../middleware/auth');
 const { requireLevel } = require('../middleware/rbac');
-const { listDispatches, syncFromAppSales, lastSync } = require('../utils/fieldLink');
+const { listDispatches, syncFromAppSales, lastSync, linkConfigured } = require('../utils/fieldLink');
 
 /**
  * The link with the Dan & Dor phone app (see utils/fieldLink.js).
@@ -10,7 +10,7 @@ const { listDispatches, syncFromAppSales, lastSync } = require('../utils/fieldLi
  * shop's own screen and take a signed-in manager.
  */
 router.get('/dispatches', listDispatches);
-router.get('/status', authenticate, requireLevel(2), (req, res) => res.json({ success: true, data: lastSync() }));
+router.get('/status', authenticate, requireLevel(2), (req, res) => res.json({ success: true, data: { configured: linkConfigured(), last: lastSync() } }));
 router.post('/sync', authenticate, requireLevel(2), async (req, res) => {
   const report = await syncFromAppSales();
   res.status(report.ok ? 200 : 502).json({ success: report.ok, data: report, message: report.reason });
