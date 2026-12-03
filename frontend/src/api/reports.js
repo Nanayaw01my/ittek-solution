@@ -44,3 +44,10 @@ export const getStaffPerformance = (params) => api.get('/reports/staff', { param
  * backend/controllers/dashboardOverviewController.js.
  */
 export const getDashboardOverview = () => api.get('/reports/overview')
+
+/**
+ * Every sale between two chosen dates, as a printable A4 sheet.
+ * The CEO and the Super Admin only — the server checks again.
+ */
+export const getSalesSheet = (params) =>
+  api.get('/reports/sales-sheet', { params, responseType: 'blob' })

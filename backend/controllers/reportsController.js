@@ -17,6 +17,7 @@ const Category = require('../models/Category');
 const { ASPECTS, classify } = require('../config/aspects');
 const { DEFAULT_RETURNS_POLICY } = require('../config/receiptPolicy');
 const { phoneIncomeFor, PHONE_NOTE } = require('../utils/phoneIncome');
+const { maySeeSalesSheet } = require('../config/salesSheet');
 
 /**
  * The window a report covers, as real dates, for the phone figure.
@@ -1338,6 +1339,288 @@ const getCatalogue = async (req, res) => {
 
 
 /**
+ * GET /api/reports/sales-sheet?startDate=&endDate=&user=
+ *
+ * Every sale between two chosen dates, on paper.
+ *
+ * The end-of-day sheet closes one day. This answers the other
+ * question — "show me what we sold last week", or over a month, or
+ * across the two weeks an owner was away — and it is the document that
+ * gets checked against the bank, handed to an accountant, or read
+ * through line by line when a figure looks wrong.
+ *
+ * One row per sale, in the order they were rung up, under a heading
+ * for each day with that day's subtotal. Refunds are listed at the
+ * foot and taken off the total, because a sheet that shows only what
+ * went through the till overstates what the shop kept.
+ *
+ * The CEO and the Super Admin, and nobody else: see config/salesSheet.
+ */
+const getSalesSheet = async (req, res) => {
+  try {
+    if (!maySeeSalesSheet(req.user?.role)) {
+      return res.status(403).json({
+        success: false,
+        message: 'The sales sheet is for the CEO and the Super Admin.',
+      });
+    }
+
+    const { startDate, endDate, user } = req.query;
+
+    const now = new Date();
+    const start = startDate
+      ? new Date(new Date(startDate).setHours(0, 0, 0, 0))
+      : new Date(now.getFullYear(), now.getMonth(), 1);
+    const end = endDate
+      ? new Date(new Date(endDate).setHours(23, 59, 59, 999))
+      : new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      return res.status(400).json({ success: false, message: 'Those dates could not be read.' });
+    }
+    if (start > end) {
+      return res.status(400).json({
+        success: false,
+        message: 'The first date is after the last one.',
+      });
+    }
+
+    const saleFilter = { sale_date: { $gte: start, $lte: end } };
+    if (user && mongoose.isValidObjectId(user)) saleFilter.user_id = user;
+
+    const [sales, refunds, settings, staff] = await Promise.all([
+      Sale.find(saleFilter)
+        .populate('user_id', 'username')
+        .select('invoice_no sale_date total_amount discount_amount payment_method payment_status customer_name user_id items')
+        .sort({ sale_date: 1 })
+        .limit(6000)
+        .lean(),
+      /**
+       * Only approved refunds. One still waiting on a decision has
+       * given nobody their money back, and showing it against the
+       * total would understate what the shop holds.
+       */
+      Refund.find({ refund_date: { $gte: start, $lte: end }, status: 'approved' })
+        .populate('requested_by', 'username')
+        .select('refund_date invoice_ref customer_name refund_amount reason requested_by')
+        .sort({ refund_date: 1 })
+        .limit(2000)
+        .lean(),
+      Settings.findOne().lean(),
+      user && mongoose.isValidObjectId(user)
+        ? User.findById(user).select('username').lean()
+        : null,
+    ]);
+
+    const hhmm = (d) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    /**
+     * The day's heading, short enough to survive the time column.
+     *
+     * Written in full first — "Wednesday, 02 December 2026" — and the
+     * column cut it at "02 DECEMBE…", which is the one row on the
+     * sheet that has to be legible. The short month fits.
+     */
+    const dayLabel = (d) => new Date(d).toLocaleDateString('en-GB', {
+      weekday: 'long', day: '2-digit', month: 'short', year: 'numeric',
+    }).replace(',', '');
+
+    /** The period, where there is room for the long form. */
+    const longDay = (d) => new Date(d).toLocaleDateString('en-GB', {
+      weekday: 'long', day: '2-digit', month: 'long', year: 'numeric',
+    });
+    const dayKey = (d) => {
+      const x = new Date(d);
+      return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+    };
+
+    const METHODS = {
+      cash: 'Cash',
+      mobile_money: 'MoMo',
+      card: 'Card',
+      split: 'Split',
+      bank_transfer: 'Transfer',
+    };
+
+    /**
+     * A debt payment is an older sale being paid for, not a new one.
+     * It is listed — the money came in that day and an owner checking
+     * the bank needs to see it — but it is counted separately, or a
+     * week of collections reads as a week of trading.
+     */
+    const isCollection = (s) => s.payment_status === 'debt_payment';
+
+    const rows = [];
+    let soldTotal = 0;
+    let collectedTotal = 0;
+    let discountTotal = 0;
+    let saleCount = 0;
+
+    let currentDay = null;
+    let dayTotal = 0;
+    let dayCount = 0;
+
+    const closeDay = () => {
+      if (currentDay === null) return;
+      rows.push({
+        subtotal: true,
+        when: `${dayCount} sale${dayCount === 1 ? '' : 's'}`,
+        invoice_no: '',
+        customer_name: '',
+        seller: '',
+        method: '',
+        discount: null,
+        amount: dayTotal,
+      });
+    };
+
+    for (const s of sales) {
+      const key = dayKey(s.sale_date);
+      if (key !== currentDay) {
+        closeDay();
+        currentDay = key;
+        dayTotal = 0;
+        dayCount = 0;
+        rows.push({
+          heading: true,
+          when: dayLabel(s.sale_date),
+          invoice_no: '', customer_name: '', seller: '', method: '',
+          discount: null, amount: null,
+        });
+      }
+
+      const amount = Number(s.total_amount) || 0;
+      const discount = Number(s.discount_amount) || 0;
+
+      rows.push({
+        when: hhmm(s.sale_date),
+        invoice_no: s.invoice_no || '',
+        customer_name: s.customer_name || 'Walk-in',
+        seller: s.user_id?.username || 'Unknown',
+        method: isCollection(s)
+          ? 'Debt paid'
+          : (METHODS[s.payment_method] || s.payment_method || 'Cash'),
+        discount: discount > 0 ? discount : null,
+        amount,
+      });
+
+      dayTotal = Number((dayTotal + amount).toFixed(2));
+      dayCount += 1;
+      discountTotal += discount;
+
+      if (isCollection(s)) {
+        collectedTotal += amount;
+      } else {
+        soldTotal += amount;
+        saleCount += 1;
+      }
+    }
+    closeDay();
+
+    // ── refunds, at the foot ─────────────────────────────────────────
+    const refundTotal = refunds.reduce((t, r) => t + (Number(r.refund_amount) || 0), 0);
+    if (refunds.length) {
+      rows.push({
+        heading: true,
+        when: 'Refunds in this period',
+        invoice_no: '', customer_name: '', seller: '', method: '',
+        discount: null, amount: null,
+      });
+      for (const r of refunds) {
+        rows.push({
+          when: `${dayKey(r.refund_date).slice(8)}/${dayKey(r.refund_date).slice(5, 7)} ${hhmm(r.refund_date)}`,
+          invoice_no: r.invoice_ref || '',
+          customer_name: r.customer_name || '',
+          seller: r.requested_by?.username || '',
+          method: r.reason ? String(r.reason).slice(0, 28) : 'Refund',
+          discount: null,
+          // Negative, so it reads as money leaving on the same column
+          // the money arrived in.
+          amount: -(Number(r.refund_amount) || 0),
+        });
+      }
+      rows.push({
+        subtotal: true,
+        when: `${refunds.length} refund${refunds.length === 1 ? '' : 's'}`,
+        invoice_no: '', customer_name: '', seller: '', method: '',
+        discount: null,
+        amount: -refundTotal,
+      });
+    }
+
+    const money2 = (n) => Number((Number(n) || 0).toFixed(2));
+    const cash = (n) => `GHC ${money2(n).toLocaleString('en-GH', {
+      minimumFractionDigits: 2, maximumFractionDigits: 2,
+    })}`;
+
+    const kept = money2(soldTotal + collectedTotal - refundTotal);
+
+    const sameDay = dayKey(start) === dayKey(end);
+    const period = sameDay
+      ? longDay(start)
+      : `${longDay(start)} to ${longDay(end)}`;
+
+    const pdf = await generateTableReport({
+      landscape: true,
+      logoUrl: settings?.logo_url,
+      company: {
+        name: settings?.company_name,
+        address: settings?.company_address,
+        phone: settings?.company_phone,
+      },
+      title: staff ? `SALES SHEET — ${String(staff.username).toUpperCase()}` : 'SALES SHEET',
+      subtitle: period,
+      summary: [
+        { label: 'Sales', value: String(saleCount) },
+        { label: 'Sold', value: cash(soldTotal) },
+        { label: 'Debts collected', value: cash(collectedTotal) },
+        { label: 'Refunded', value: cash(refundTotal) },
+        { label: 'Discounts given', value: cash(discountTotal) },
+        { label: 'Kept', value: cash(kept) },
+      ],
+      columns: [
+        {
+          key: 'when', label: 'TIME', weight: 3.2,
+          // The day's heading row carries the date and nothing else, so
+          // it reads as a heading rather than as a sale with blanks.
+          format: (v, r) => (r.heading ? String(v).toUpperCase() : v),
+        },
+        { key: 'invoice_no', label: 'INVOICE', weight: 2.4 },
+        { key: 'customer_name', label: 'CUSTOMER', weight: 3 },
+        { key: 'seller', label: 'SOLD BY', weight: 2 },
+        { key: 'method', label: 'PAID BY', weight: 2 },
+        {
+          key: 'discount', label: 'DISCOUNT', weight: 1.8, align: 'right',
+          format: (v) => (v ? cash(v) : ''),
+        },
+        {
+          key: 'amount', label: 'AMOUNT', weight: 2.2, align: 'right', bold: true,
+          /** Money going out is bracketed, on every row that shows it —
+           *  the refunds subtotal printed "GHC -436.00" while the rows
+           *  above it were bracketed, which reads as two conventions on
+           *  one sheet. */
+          format: (v) => {
+            if (v === null || v === undefined) return '';
+            return v < 0 ? `(${cash(Math.abs(v))})` : cash(v);
+          },
+        },
+      ],
+      rows,
+      note: 'Every sale rung up between the dates shown, in the order they were made. '
+        + 'Approved refunds are listed at the foot and taken off the total. '
+        + 'Prepared from the system records for the owners.',
+    });
+
+    const stamp = `${dayKey(start)}_${dayKey(end)}`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="sales-sheet-${stamp}.pdf"`);
+    return res.end(pdf);
+  } catch (err) {
+    console.error('Sales sheet error:', err.message);
+    return res.status(500).json({ success: false, message: 'Could not generate the sheet.' });
+  }
+};
+
+/**
  * GET /api/reports/day-end?date=YYYY-MM-DD
  *
  * The sheet printed at closing: every sale and every refund for one day, set
@@ -1442,7 +1725,7 @@ const getDayEndReport = async (req, res) => {
 };
 
 module.exports = {
-  exportReportPdf, getDayEndReport,
+  exportReportPdf, getDayEndReport, getSalesSheet,
   getPriceList,
   getCatalogue,
   getDashboardStats, getSalesTrend,

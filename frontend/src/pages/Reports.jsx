@@ -9,7 +9,8 @@ import {
 import { formatCurrency, formatDate, getRoleLevel } from '../utils/helpers'
 import useAuthStore from '../store/authStore'
 import PageHeader from '../components/PageHeader'
-import { getPriceList, getDayEndReport, getCatalogue } from '../api/reports'
+import { getPriceList, getDayEndReport, getCatalogue, getSalesSheet } from '../api/reports'
+import { maySeeSalesSheet } from '../config/pageAccess'
 import { openPdfInNewTab } from '../utils/openPdf'
 import DateRangePicker from '../components/DateRangePicker'
 import Table from '../components/Table'
@@ -305,6 +306,37 @@ export default function Reports() {
   const [dayEndDate, setDayEndDate] = useState(format(new Date(), 'yyyy-MM-dd'))
   const [dayEndLoading, setDayEndLoading] = useState(false)
 
+  /**
+   * The sales sheet: every sale between two chosen dates.
+   *
+   * Its own pair of dates rather than the tabs' range above. The tabs
+   * analyse a period and get moved about while somebody is looking;
+   * this one is printed, signed and filed, and the dates on it should
+   * be the ones the person deliberately picked for it.
+   */
+  const maySheet = maySeeSalesSheet(user?.role)
+  const [sheetFrom, setSheetFrom] = useState(format(startOfMonth(new Date()), 'yyyy-MM-dd'))
+  const [sheetTo, setSheetTo] = useState(format(new Date(), 'yyyy-MM-dd'))
+  const [sheetLoading, setSheetLoading] = useState(false)
+
+  const handleSalesSheet = async () => {
+    if (sheetFrom > sheetTo) {
+      toast.error('The first date is after the last one.')
+      return
+    }
+    setSheetLoading(true)
+    try {
+      await openPdfInNewTab(
+        () => getSalesSheet({ startDate: sheetFrom, endDate: sheetTo }),
+        `sales-sheet-${sheetFrom}_${sheetTo}.pdf`
+      )
+    } catch (err) {
+      toast.error(err.message || 'Could not build the sheet.')
+    } finally {
+      setSheetLoading(false)
+    }
+  }
+
   const handleDayEnd = async () => {
     setDayEndLoading(true)
     try {
@@ -414,6 +446,49 @@ export default function Reports() {
                 className="flex items-center gap-1.5 px-4 py-2 bg-orange-500 hover:bg-orange-600 disabled:opacity-60 text-white rounded-xl font-bold text-sm transition-colors"
               >
                 <FiPrinter size={15} /> {dayEndLoading ? 'Preparing…' : 'Print'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Every sale over a stretch of days: the document checked against
+          the bank, handed to an accountant, or read line by line when a
+          figure looks wrong. The CEO and the Super Admin only. */}
+      {maySheet && (
+        <div className="bg-white rounded-xl border border-orange-200 p-4 mb-5">
+          <div className="flex flex-col sm:flex-row gap-3 sm:items-center justify-between">
+            <div className="flex items-start gap-3">
+              <FiFileText className="text-orange-500 flex-shrink-0 mt-0.5" size={18} />
+              <div>
+                <h3 className="font-bold text-gray-800 text-sm">Sales Sheet</h3>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Every sale between two dates on A4, day by day with each day's
+                  total, who sold it and how it was paid. Refunds are listed at
+                  the foot and taken off.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2 flex-shrink-0 items-center">
+              <input
+                type="date" value={sheetFrom} aria-label="Sales sheet from"
+                onChange={(e) => setSheetFrom(e.target.value)}
+                max={format(new Date(), 'yyyy-MM-dd')}
+                className="px-3 py-2 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-orange-500"
+              />
+              <span className="text-xs font-bold text-gray-400">to</span>
+              <input
+                type="date" value={sheetTo} aria-label="Sales sheet to"
+                onChange={(e) => setSheetTo(e.target.value)}
+                max={format(new Date(), 'yyyy-MM-dd')}
+                className="px-3 py-2 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-orange-500"
+              />
+              <button
+                onClick={handleSalesSheet}
+                disabled={sheetLoading}
+                className="flex items-center gap-1.5 px-4 py-2 bg-orange-500 hover:bg-orange-600 disabled:opacity-60 text-white rounded-xl font-bold text-sm transition-colors"
+              >
+                <FiPrinter size={15} /> {sheetLoading ? 'Preparing…' : 'Print'}
               </button>
             </div>
           </div>

@@ -7,7 +7,7 @@ const {
   getPriceList, getCatalogue, getSalesTrend,
   getDailySales, getSalesByUser, getTopProducts, getProfitLoss,
   getDebtors, getStockValuation, getExpenseBreakdown, exportData, exportReportPdf,
-  getDayEndReport,
+  getDayEndReport, getSalesSheet,
   getFinancialOverview, getCashFlow,
 } = require('../controllers/reportsController');
 
@@ -52,5 +52,10 @@ router.get('/export/excel/:reportType', exportData);
 router.get('/export/pdf/:reportType', exportReportPdf);
 // The closing sheet names each cashier against their takings — owners only.
 router.get('/day-end', authenticate, requireLevel(3), getDayEndReport);
+
+// Every sale between two chosen dates. Named roles rather than a level —
+// the handler checks it again, because this one document is the shop's
+// whole trading record for a period.
+router.get('/sales-sheet', authenticate, requireLevel(3), getSalesSheet);
 
 module.exports = router;

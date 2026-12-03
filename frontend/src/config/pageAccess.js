@@ -174,6 +174,18 @@ export const mayOpenTargets = (role) => maySeeTargets(role) || role === 'Head of
 export const isOwner = (role) => OWNER_ROLES.includes(role)
 
 /**
+ * Who may print the sales sheet — the browser's copy of
+ * backend/config/salesSheet.js.
+ *
+ * Every sale over a chosen stretch of days, with customers, amounts,
+ * discounts and the name of whoever rang each one up. A list rather
+ * than a level, because level 3 would quietly take in the COO and the
+ * Managing Director and the shop named neither.
+ */
+export const SALES_SHEET_ROLES = ['CEO', 'Super Admin']
+export const maySeeSalesSheet = (role) => SALES_SHEET_ROLES.includes(role)
+
+/**
  * Who may not sign in by scanning a card — the browser's copy of
  * backend/config/badges.js. A card can be photographed and copied, and these
  * accounts reach every screen in the shop.
