@@ -302,14 +302,17 @@ const syncFromAppSales = async () => {
       const paid = Math.min(total, r2([...paidSplits.values()].reduce((a, b) => a + b, 0)));
       const debtAmount = r2(total - paid);
       const splits = [...paidSplits.entries()].map(([method, amount]) => ({ method, amount }));
-      const unit = r2(total / s.qty);
+      // Price before the DSR's discount, and the discount, as the till records them.
+      const listTotal = r2(Number(s.list_total) > 0 ? s.list_total : total);
+      const off = r2(Math.max(0, listTotal - total));
+      const unit = r2(listTotal / s.qty);
 
       item.quantity_sold = (item.quantity_sold || 0) + s.qty;
       const sale = await createSaleWithInvoice({
         user_id: dispatch.issued_by,
         customer_name: s.customer?.name || `Field sale — ${dispatch.agent_name}`,
         customer_phone: s.customer?.phone,
-        subtotal: total, discount: 0, discount_type: 'fixed',
+        subtotal: listTotal, discount: off, discount_type: 'fixed',
         total_amount: paid, cart_total: total, debt_amount: debtAmount,
         payment_status: debtAmount > 0 ? 'partial' : 'paid',
         payment_method: splits.length > 1 ? 'split' : (splits[0]?.method || 'cash'),
@@ -319,7 +322,7 @@ const syncFromAppSales = async () => {
         items: [{
           product_id: item.product_id, product_name: item.product_name, variant_sku: item.variant_sku,
           variant_name: item.variant_name, barcode: item.barcode, quantity: s.qty, unit_price: unit,
-          cost_price: item.cost_price || 0, total,
+          cost_price: item.cost_price || 0, total: listTotal,
         }],
       });
       let debt = null;
