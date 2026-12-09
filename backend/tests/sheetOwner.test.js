@@ -55,19 +55,38 @@ test('ownership is read off the agent on the sheet', () => {
   assert.ok(src.includes("role: 'Head of Department'"));
 });
 
-/** Where there is an owner, the product is not consulted at all. */
+/** The head who took the sheet out decides; the goods never do. */
 test('an owned sheet credits its head, whatever the goods were', () => {
   const earnings = src.slice(src.indexOf('const earningsFor'), src.indexOf('const stillOutFor'));
   assert.ok(earnings.includes('const ownedBy = saleOwner.get(String(sale._id)) || null;'));
-  assert.ok(earnings.includes('const aspect = ownedBy\n        || classify('),
-    'the product must only be classified when the sheet has no owner');
+  assert.ok(earnings.includes('const row = byAspect.get(ownedBy) || byAspect.get(\'other\');'));
+  assert.ok(!earnings.includes('classify('),
+    'the product must play no part in who a field sale is credited to');
+});
+
+/**
+ * The complaint this rule exists for: a sales attendant took a sheet
+ * out, sold a solar panel, and the head of solar was credited with a
+ * trip he never made.
+ */
+test('a sheet nobody heads builds nobody\u2019s target', () => {
+  const earnings = src.slice(src.indexOf('const earningsFor'), src.indexOf('const stillOutFor'));
+  assert.ok(earnings.includes('if (!ownedBy) continue;'),
+    'a sale off an unowned sheet must contribute to no department at all');
+});
+
+/** It stops being a target sale; it does not stop being a sale. */
+test('an unowned field sale is still a sale everywhere else', () => {
+  const earnings = src.slice(src.indexOf('const earningsFor'), src.indexOf('const stillOutFor'));
+  assert.ok(!/Sale\.(deleteOne|updateOne|findOneAndUpdate)/.test(earnings),
+    'this file reports; it must never alter a sale');
 });
 
 /** A refund has to come off wherever the money went. */
-test('a refund on an owned sheet comes off that head, not the biggest line', () => {
+test('a refund comes off the head who was credited with the sale', () => {
   const earnings = src.slice(src.indexOf('const earningsFor'), src.indexOf('const stillOutFor'));
-  assert.ok(earnings.includes("saleAspect.set(String(sale._id), { aspect: ownedBy, value: Infinity })"),
-    'otherwise a refunded solar panel would be charged to Solar while its sale was credited to IT');
+  assert.ok(earnings.includes("saleAspect.set(String(sale._id), { aspect: ownedBy })"),
+    'otherwise a refunded panel would be charged to Solar while its sale was credited to IT');
 });
 
 /**
@@ -76,16 +95,19 @@ test('a refund on an owned sheet comes off that head, not the biggest line', () 
  * to think the screen was broken.
  */
 test('goods still out follow the same rule as the takings', () => {
-  const stillOut = src.slice(src.indexOf('const stillOutFor'));
+  const stillOut = src.slice(src.indexOf('const stillOutFor'), src.indexOf('const installationsFor'));
   assert.ok(stillOut.includes('await sheetOwners(sheets)'));
-  assert.ok(stillOut.includes("owners.get(String(sheet._id))\n        || classify("));
+  assert.ok(stillOut.includes('const aspect = owners.get(String(sheet._id));'));
+  assert.ok(stillOut.includes('if (!aspect) continue;'),
+    'stock in somebody else\u2019s boot belongs to no department, as its money does');
   assert.ok(stillOut.includes("select('items agent_user_id')"),
     'the agent has to be fetched for the rule to be applied');
 });
 
 /** A figure nobody can explain is a figure nobody trusts. */
 test('the screen explains the rule rather than leaving it to be discovered', () => {
-  assert.ok(/takes a sheet out\s+himself/.test(screen));
-  assert.ok(/whatever the goods were/.test(screen));
-  assert.ok(/Counter sales are not part of a target/.test(screen));
+  assert.ok(/sold himself, on\s+the road/.test(screen), 'whose selling counts');
+  assert.ok(/whatever goods were on\s+them/.test(screen), 'and that the goods do not decide');
+  assert.ok(/builds nobody's target/.test(screen),
+    'the case that caused the complaint has to be spelled out');
 });

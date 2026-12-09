@@ -56,14 +56,18 @@ test('refunds come off a department’s figure', () => {
     'and they are taken off');
 });
 
-test('a refund against a mixed sale is charged to its biggest side', () => {
+test('a refund goes back to whoever was credited with the sale', () => {
   /**
-   * A sale of panels and a router belongs to both. There is no record
-   * of which half came back, so the largest line decides — stated
-   * plainly rather than silently charged to whichever was read first.
+   * There used to be a rule about mixed sales: panels and a router on
+   * one receipt, so the largest line decided where the refund landed.
+   * It is gone, and nothing replaces it — a sheet belongs to the head
+   * who took it out, every line on it was credited to him, so every
+   * refund against it comes off him. Nothing is left to decide.
    */
-  assert.ok(src.includes('if (!held || value > held.value)'),
-    'the biggest line on the sale decides where its refund lands');
+  assert.ok(src.includes("saleAspect.set(String(sale._id), { aspect: ownedBy })"),
+    'the refund follows the sheet, not the goods');
+  assert.ok(!src.includes('value > held.value'),
+    'the biggest-line rule has no job now and must not linger');
 });
 
 test('debt payments are not counted as a second sale', () => {

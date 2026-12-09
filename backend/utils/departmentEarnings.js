@@ -1,12 +1,10 @@
 const mongoose = require('mongoose');
 const Sale = require('../models/Sale');
-const Product = require('../models/Product');
-const Category = require('../models/Category');
 const Refund = require('../models/Refund');
 const Dispatch = require('../models/Dispatch');
 const Installation = require('../models/Installation');
 const User = require('../models/User');
-const { classify, ASPECT_KEYS } = require('../config/aspects');
+const { ASPECT_KEYS } = require('../config/aspects');
 
 /**
  * What each side of the business actually brought in, in a month.
@@ -15,11 +13,19 @@ const { classify, ASPECT_KEYS } = require('../config/aspects');
  * a target somebody has to keep updating by hand is a target that is
  * out of date by Wednesday.
  *
- * Only what was sold on the road counts.
+ * Only what the head of the department sold, on the road, counts.
  *
- * The shop's rule: goods sold over the counter are not part of a
- * target. A head of department is measured on what their people took
- * out and sold, not on walk-in trade the shop would have had anyway.
+ * Two rules, and between them they decide every cedi on this screen.
+ *
+ * First: goods sold over the counter are not part of a target. Walk-in
+ * trade is trade the shop would have had anyway.
+ *
+ * Second: of what is sold on the road, a department is credited with
+ * the sheets ITS OWN HEAD took out, and nothing else. The product does
+ * not decide. A sales attendant who takes a sheet out and sells a
+ * solar panel builds nobody's target — the head of solar did not make
+ * that trip, and crediting him for it was the thing that made these
+ * figures untrustworthy.
  *
  * So this reads the sales that came off a field dispatch sheet and no
  * others. Those are real Sale records — taking a rep's money with the
@@ -159,17 +165,12 @@ const earningsFor = async (year, month) => {
     payment_status: { $ne: 'debt_payment' },
   }).select('_id items sale_date').lean();
 
-  const ids = [...new Set(
-    sales.flatMap((s) => (s.items || []).map((i) => i.product_id).filter(Boolean)).map(String)
-  )].filter((id) => mongoose.isValidObjectId(id));
-
-  const [products, categories] = await Promise.all([
-    Product.find({ _id: { $in: ids } }).select('name aspect category_id').lean(),
-    Category.find({}).select('name aspect').lean(),
-  ]);
-
-  const catById = new Map(categories.map((c) => [String(c._id), c]));
-  const prodById = new Map(products.map((p) => [String(p._id), p]));
+  /*
+   * No products or categories are read here any more. The sheet's head
+   * decides which department a sale belongs to, so what the goods were
+   * does not come into it — and two collections were being fetched on
+   * every page load to answer a question nobody asks now.
+   */
 
   const byAspect = new Map(ASPECT_KEYS.map((k) => [k, blank()]));
   /** Which sale fell on which side, so refunds can be put back. */
@@ -183,32 +184,26 @@ const earningsFor = async (year, month) => {
      */
     const ownedBy = saleOwner.get(String(sale._id)) || null;
 
-    for (const item of sale.items || []) {
-      const product = prodById.get(String(item.product_id)) || { name: item.product_name };
-      const category = product.category_id ? catById.get(String(product.category_id)) : null;
-      const aspect = ownedBy
-        || classify({ ...product, product_name: item.product_name }, category).aspect;
+    /**
+     * Nobody's sheet, nobody's target. The sale is still a sale
+     * everywhere else in the system — it is on the day's takings, the
+     * sales sheet and the P&L — it simply builds no department's
+     * figure here.
+     */
+    if (!ownedBy) continue;
 
-      const row = byAspect.get(aspect) || byAspect.get('other');
+    for (const item of sale.items || []) {
+      const row = byAspect.get(ownedBy) || byAspect.get('other');
       row.revenue += Number(item.total) || 0;
       row.pieces += Number(item.quantity) || 0;
       row.sales.add(String(sale._id));
 
       /**
-       * A sale of panels and a router belongs to both sides, so a
-       * refund against it cannot simply be charged to one. The biggest
-       * line decides, which is the best answer available without
-       * asking the customer which half they brought back.
+       * A refund goes back where the money went. Nothing to decide
+       * any more: the sheet's head was credited with every line, so
+       * every refund against it comes off him.
        */
-      const held = saleAspect.get(String(sale._id));
-      const value = Number(item.total) || 0;
-      // A sheet with an owner needs no deciding: the refund goes back
-      // where the money went, to him.
-      if (ownedBy) {
-        saleAspect.set(String(sale._id), { aspect: ownedBy, value: Infinity });
-      } else if (!held || value > held.value) {
-        saleAspect.set(String(sale._id), { aspect, value });
-      }
+      saleAspect.set(String(sale._id), { aspect: ownedBy });
     }
   }
 
@@ -249,38 +244,27 @@ const stillOutFor = async () => {
     .lean();
 
   /**
-   * The same rule as the takings: a head of department out on the road
-   * owns the whole sheet. Goods in his boot are his department's,
-   * whatever they are — the two halves of the screen have to agree, or
-   * a head sees stock out against Solar and money against IT for the
-   * one trip.
+   * The same rule as the takings, for the same reason: the two halves
+   * of a row have to agree. A sheet belongs to the head who took it
+   * out; stock in anybody else's boot belongs to no department, just
+   * as the money from it counts towards no target.
    */
   const owners = await sheetOwners(sheets);
-
-  const ids = [...new Set(
-    sheets.flatMap((d) => (d.items || []).map((i) => i.product_id).filter(Boolean)).map(String)
-  )].filter((id) => mongoose.isValidObjectId(id));
-
-  const [products, categories] = await Promise.all([
-    Product.find({ _id: { $in: ids } }).select('name aspect category_id').lean(),
-    Category.find({}).select('name aspect').lean(),
-  ]);
-  const catById = new Map(categories.map((c) => [String(c._id), c]));
-  const prodById = new Map(products.map((p) => [String(p._id), p]));
 
   const out = new Map(ASPECT_KEYS.map((k) => [k, 0]));
 
   for (const sheet of sheets) {
+    const aspect = owners.get(String(sheet._id));
+    // Nobody's sheet, nobody's row. The stock is still out, and Field
+    // Dispatch is the screen that says so.
+    if (!aspect) continue;
+
     for (const item of sheet.items || []) {
       const left = (Number(item.quantity_issued) || 0)
         - (Number(item.quantity_returned) || 0)
         - (Number(item.quantity_sold) || 0);
       if (left <= 0) continue;
 
-      const product = prodById.get(String(item.product_id)) || { name: item.product_name };
-      const category = product.category_id ? catById.get(String(product.category_id)) : null;
-      const aspect = owners.get(String(sheet._id))
-        || classify({ ...product, product_name: item.product_name }, category).aspect;
       out.set(aspect, (out.get(aspect) || 0) + left * (Number(item.unit_price) || 0));
     }
   }
