@@ -195,9 +195,15 @@ const setTarget = async (req, res) => {
 
     const row = await writeTarget(parsed.value, { source: 'app', by: req.user.username });
 
+    const removed = parsed.value.target_amount === null;
     return res.status(200).json({
       success: true,
-      data: { target: forScreen(row), message: 'Saved.' },
+      data: {
+        target: forScreen(row),
+        // Say which it was. "Saved" after clearing a figure leaves
+        // somebody wondering whether it saved the blank or ignored it.
+        message: removed ? 'Target removed.' : 'Target saved.',
+      },
     });
   } catch (err) {
     console.error('Set target error:', err.message);
@@ -230,7 +236,23 @@ const readTarget = (body) => {
 
   const value = { department, year, month };
 
-  if (body?.target_amount !== undefined && body?.target_amount !== null) {
+  /**
+   * An empty amount takes the target off.
+   *
+   * Said with an empty string rather than with null, because null and
+   * undefined already mean "I am saying nothing about the target" —
+   * the API sync sends progress on its own every night and the goal
+   * somebody typed has to survive that. An empty string is somebody
+   * deliberately clearing the box.
+   *
+   * Clearing is not the same as setting zero. A department with no
+   * target is not being measured this month; one with a target of zero
+   * is at 100% of nothing, which is a figure that means nothing and
+   * would sit on the screen looking like success.
+   */
+  if (body?.target_amount === '') {
+    value.target_amount = null;
+  } else if (body?.target_amount !== undefined && body?.target_amount !== null) {
     const amount = Number(body.target_amount);
     if (!Number.isFinite(amount) || amount < 0) {
       return { error: 'The target must be an amount in cedis, zero or more.' };
@@ -281,6 +303,8 @@ const writeTarget = async (value, { source, by }) => {
   if (value.unit !== undefined) set.unit = value.unit;
   if (value.note !== undefined) set.note = value.note;
   if (value.target_amount !== undefined) {
+    // null here is a deliberate removal; the row itself stays, because
+    // it also carries the phone system's figure and what was achieved.
     set.target_amount = value.target_amount;
     set.target_source = source;
     set.target_set_by = by;

@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import {
   FiTarget, FiChevronLeft, FiChevronRight, FiEdit3, FiCheck, FiX,
-  FiRefreshCw, FiAlertTriangle,
+  FiRefreshCw, FiAlertTriangle, FiTrash2,
 } from 'react-icons/fi'
 import { getTargets, setTarget, syncTargets } from '../api/targets'
 import PageHeader from '../components/PageHeader'
@@ -53,13 +53,39 @@ function Row({ row, onSave, saving, maySet }) {
   const pct = Math.min(100, Math.max(0, row.progress ?? 0))
 
   const save = () => {
-    if (String(amount).trim() === '') return toast.error('Enter the target in cedis.')
+    if (String(amount).trim() === '') {
+      return toast.error('Enter the target in cedis, or use Remove to take it off.')
+    }
     onSave({
       department: row.department,
       year: row.year,
       month: row.month,
       target_amount: Number(amount),
     }, () => setEditing(false))
+  }
+
+  /**
+   * Taking the target off, as opposed to setting it to nothing.
+   *
+   * An empty string, which the server reads as a deliberate removal —
+   * null and undefined already mean "saying nothing about the target",
+   * because the nightly sync sends progress on its own and must not
+   * wipe a goal somebody typed.
+   *
+   * A target of zero would read as 100% of nothing and sit on the
+   * screen looking like success, so the two are kept apart.
+   */
+  const remove = () => {
+    if (!window.confirm(
+      `Take the target off ${row.department_label} for ${row.month_label}?\n\n`
+      + 'What they have sold stays; they simply are not being measured this month.'
+    )) return
+    onSave({
+      department: row.department,
+      year: row.year,
+      month: row.month,
+      target_amount: '',
+    }, () => { setEditing(false); setAmount('') })
   }
 
   return (
@@ -161,6 +187,7 @@ function Row({ row, onSave, saving, maySet }) {
                                 text-lg focus:border-orange-500 outline-none" />
               <p className="text-[12px] font-semibold text-gray-500 mt-1">
                 Progress is worked out from this department's own sales — nothing to update by hand.
+                Type a smaller figure to lower it.
               </p>
             </div>
 
@@ -171,6 +198,15 @@ function Row({ row, onSave, saving, maySet }) {
                                flex items-center justify-center gap-1.5">
               <FiX size={15} /> Cancel
             </button>
+            {/* Only when there is one to take off. */}
+            {row.target_amount ? (
+              <button onClick={remove} disabled={saving}
+                      className="flex-1 py-2.5 rounded-xl font-bold border-2 border-red-300
+                                 text-red-700 disabled:opacity-60
+                                 flex items-center justify-center gap-1.5">
+                <FiTrash2 size={15} /> Remove
+              </button>
+            ) : null}
             <button onClick={save} disabled={saving}
                     className="flex-1 py-2.5 rounded-xl font-bold bg-orange-500 text-white
                                disabled:opacity-60 flex items-center justify-center gap-1.5">
