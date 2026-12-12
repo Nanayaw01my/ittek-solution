@@ -59,6 +59,7 @@ import Installations from './pages/Installations'
 import SystemHealth from './pages/SystemHealth'
 import Payables from './pages/Payables'
 import MarginWatch from './pages/MarginWatch'
+import MyDsrs from './pages/MyDsrs'
 import FraudAlerts from './pages/FraudAlerts'
 import DeleteRecords from './pages/DeleteRecords'
 import ReceiptForms from './pages/ReceiptForms'
@@ -215,6 +216,10 @@ export default function App() {
         {/* The CEO, the MD and the Super Admin. The server checks the
             role again and names who may look. */}
         <Route path="targets" element={<ProtectedRoute minLevel={3}><Targets /></ProtectedRoute>} />
+        {/* A head of department's own sellers. Theirs alone — the CEO
+            takes staff on through Users. */}
+        <Route path="my-dsrs" element={
+          <ProtectedRoute allowedRoles={['Head of Department']}><MyDsrs /></ProtectedRoute>} />
         {/* Open to anyone who may reach it: a Manager checking a price or
             a stock level has every reason to be here. Finishing a sale is
             the part that is restricted, and the restriction lives in the

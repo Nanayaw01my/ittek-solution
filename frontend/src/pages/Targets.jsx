@@ -407,11 +407,12 @@ export default function Targets() {
             that money under IT, and would reasonably wonder why.
           */}
           <p className="text-[12px] font-semibold text-gray-400 pt-1">
-            A target counts what the head of the department sold himself, on
-            the road: the dispatch sheets he took out, whatever goods were on
-            them. Counter sales do not count, and neither does a sheet
-            somebody else took out — a solar panel sold by an attendant on
-            their own sheet builds nobody's target.
+            A target counts what was sold on the road by the head of the
+            department and by the sellers registered under them: the dispatch
+            sheets they took out, whatever goods were on them. Counter sales
+            do not count, and neither does a sheet somebody outside the
+            department took out — a solar panel sold by an attendant on their
+            own sheet builds nobody's target.
           </p>
         </div>
       )}

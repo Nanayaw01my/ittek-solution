@@ -77,12 +77,41 @@ const blank = () => ({ revenue: 0, refunded: 0, net: 0, pieces: 0, sales: new Se
  * 'other', which is a bookkeeping bucket rather than a department
  * anybody is measured on.
  */
+/** The departments on an account, tidied and sifted of 'other'. */
+const departmentsOn = (user) => (user?.departments || [])
+  .map((d) => String(d).toLowerCase().trim())
+  .filter((d) => ASPECT_KEYS.includes(d) && d !== 'other');
+
 const departmentOfHead = (user) => {
   if (!user) return null;
   if (user.role !== 'Head of Department') return null;
-  const runs = (user.departments || [])
-    .map((d) => String(d).toLowerCase().trim())
-    .filter((d) => ASPECT_KEYS.includes(d) && d !== 'other');
+  const runs = departmentsOn(user);
+  return runs.length === 1 ? runs[0] : null;
+};
+
+/**
+ * Whose target this person's selling builds.
+ *
+ * Two kinds of people have one, and nobody else does:
+ *
+ *  - a head of department, for the sheets they take out themselves;
+ *  - a DSR a head registered under their own department, for the
+ *    sheets that DSR takes out. Their selling is the head's team's
+ *    selling, which is the point of taking them on.
+ *
+ * `registered_by` is what makes the second kind count, not the
+ * department on its own. A field agent the CEO took on directly has no
+ * head behind them, so their selling builds nobody's target — the same
+ * safe default as before, rather than quietly crediting whichever
+ * department somebody once typed on the account.
+ */
+const departmentOfSeller = (user) => {
+  const head = departmentOfHead(user);
+  if (head) return head;
+
+  if (user?.role !== 'Field Agent') return null;
+  if (!user.registered_by) return null;
+  const runs = departmentsOn(user);
   return runs.length === 1 ? runs[0] : null;
 };
 
@@ -93,15 +122,15 @@ const sheetOwners = async (sheets) => {
 
   if (agentIds.length === 0) return new Map();
 
-  const heads = await User.find({
+  const sellers = await User.find({
     _id: { $in: agentIds },
-    role: 'Head of Department',
-  }).select('departments').lean();
+    role: { $in: ['Head of Department', 'Field Agent'] },
+  }).select('role departments registered_by').lean();
 
   const deptOf = new Map();
-  for (const head of heads) {
-    const dept = departmentOfHead({ ...head, role: 'Head of Department' });
-    if (dept) deptOf.set(String(head._id), dept);
+  for (const seller of sellers) {
+    const dept = departmentOfSeller(seller);
+    if (dept) deptOf.set(String(seller._id), dept);
   }
 
   const owners = new Map();
@@ -292,5 +321,5 @@ const installationsFor = async (year, month) => {
 
 module.exports = {
   earningsFor, stillOutFor, installationsFor, monthRange, money,
-  departmentOfHead,
+  departmentOfHead, departmentOfSeller,
 };

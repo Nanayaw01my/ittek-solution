@@ -63,6 +63,26 @@ const UserSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
     },
+
+    /**
+     * The head of department who took this seller on.
+     *
+     * Set only on a DSR a head registered under their own department,
+     * and it is what makes their selling count towards that head's
+     * target. Deliberately separate from created_by, which only says
+     * whose hands typed the account in: the CEO creating a rep for
+     * somebody else must not quietly hand the CEO a target.
+     *
+     * Empty on everybody else, including a field agent the CEO took on
+     * directly — whose sales therefore build nobody's target, which is
+     * the same rule as before and still the safe default.
+     */
+    registered_by: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+      index: true,
+    },
     last_login: {
       type: Date,
     },

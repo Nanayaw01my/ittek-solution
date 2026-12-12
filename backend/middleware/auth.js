@@ -64,6 +64,7 @@ const MANAGING_DIRECTOR_ALLOWED = [
    */
   '/api/credit-agreements',
   '/api/targets',         // what each department is aiming for this month
+  '/api/my-dsrs',         // the sellers they take on for their own department
   '/api/stock-requests',  // and approving what the floor asks for
   '/api/products',        // the picker inside a stock request, and supplier lookups
   '/api/meetings',       // staff meetings: joining one, and being told about it

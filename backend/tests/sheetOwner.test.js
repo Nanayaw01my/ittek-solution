@@ -48,11 +48,12 @@ test('nobody else owns a sheet, whatever departments are on their account', () =
   assert.equal(departmentOfHead({}), null);
 });
 
-/** Only a sheet taken out by the head himself — not one he issued. */
+/** The sheet is credited to whoever carried it, not whoever issued it. */
 test('ownership is read off the agent on the sheet', () => {
   assert.ok(src.includes('sheet.agent_user_id'),
     'the agent is who went out; issued_by is whoever handed the goods over');
-  assert.ok(src.includes("role: 'Head of Department'"));
+  assert.ok(src.includes("role: { $in: ['Head of Department', 'Field Agent'] }"),
+    'heads carry sheets, and so do the DSRs they register');
 });
 
 /** The head who took the sheet out decides; the goods never do. */
@@ -106,7 +107,8 @@ test('goods still out follow the same rule as the takings', () => {
 
 /** A figure nobody can explain is a figure nobody trusts. */
 test('the screen explains the rule rather than leaving it to be discovered', () => {
-  assert.ok(/sold himself, on\s+the road/.test(screen), 'whose selling counts');
+  assert.ok(/by the head of the\s+department and by the sellers registered under them/.test(screen),
+    'whose selling counts');
   assert.ok(/whatever goods were on\s+them/.test(screen), 'and that the goods do not decide');
   assert.ok(/builds nobody's target/.test(screen),
     'the case that caused the complaint has to be spelled out');
