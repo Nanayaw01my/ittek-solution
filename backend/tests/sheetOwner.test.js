@@ -72,8 +72,12 @@ test('an owned sheet credits its head, whatever the goods were', () => {
  */
 test('a sheet nobody heads builds nobody\u2019s target', () => {
   const earnings = src.slice(src.indexOf('const earningsFor'), src.indexOf('const stillOutFor'));
-  assert.ok(earnings.includes('if (!ownedBy) continue;'),
+  assert.ok(earnings.includes('if (!ownedBy) {'),
     'a sale off an unowned sheet must contribute to no department at all');
+  assert.ok(/if \(!ownedBy\) \{[\s\S]{0,700}continue;/.test(earnings),
+    'and the loop must move on rather than fall through to the crediting below');
+  assert.ok(earnings.includes('unattributed.amount'),
+    'though it is counted, so a head can be told the money was found');
 });
 
 /** It stops being a target sale; it does not stop being a sale. */

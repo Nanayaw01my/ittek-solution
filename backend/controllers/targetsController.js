@@ -85,6 +85,36 @@ const listTargets = async (req, res) => {
     ]);
     const byDept = new Map(rows.map((r) => [r.department, r]));
 
+    /**
+     * Field money the rule could not place on any department.
+     *
+     * Reported so a head who sold on the road and sees nothing on
+     * their row is told the money was found and could not be placed,
+     * rather than left to guess between a quiet month and a broken
+     * screen. Which of the two causes it is can be worked out from
+     * here: a sheet carrying a real account means that account has no
+     * single department on it; a typed name means nobody picked the
+     * person at the counter.
+     */
+    const stray = earned.get('__unattributed')
+      || { amount: 0, sales: 0, named_accounts: 0, typed_names: 0 };
+
+    const strayNote = stray.amount > 0 ? [
+      `GH\u20B5${stray.amount.toLocaleString('en-GH')} was sold on field sheets this month `
+      + 'that belong to no department, so it is on none of the figures below.',
+      stray.named_accounts > 0
+        ? (stray.named_accounts === 1
+          ? 'One of those sheets names a real account: that person needs exactly one '
+            + 'department set on them, under Users.'
+          : `${stray.named_accounts} of those sheets name real accounts: each of those `
+            + 'people needs exactly one department set on them, under Users.')
+        : null,
+      stray.typed_names > 0
+        ? `${stray.typed_names} sheet${stray.typed_names === 1 ? ' was' : 's were'} issued to a `
+          + 'typed name rather than a picked account, so nobody owns them.'
+        : null,
+    ].filter(Boolean).join(' ') : null;
+
     const targets = mine.map((key) => {
       const row = byDept.get(key) || null;
       const money = earned.get(key) || { revenue: 0, refunded: 0, net: 0, pieces: 0, sales: 0 };
@@ -159,6 +189,8 @@ const listTargets = async (req, res) => {
          * dead end.
          */
         may_set: maySetTargets(req.user.role),
+        /** Why a row can read zero although somebody sold on the road. */
+        unplaced: stray.amount > 0 ? { ...stray, note: strayNote } : null,
         /** An account with no department on it yet, rather than no targets. */
         no_departments: mine.length === 0,
         /**

@@ -202,6 +202,22 @@ const earningsFor = async (year, month) => {
    */
 
   const byAspect = new Map(ASPECT_KEYS.map((k) => [k, blank()]));
+
+  /**
+   * Field money that belongs to no department, and why it might not.
+   *
+   * `named_accounts` are sheets carrying a real account whose owner
+   * the rule still would not place — almost always a head with no
+   * department set, or with two. `typed_names` are sheets where
+   * somebody typed a name at the counter instead of picking the
+   * person, which leaves the sheet belonging to nobody at all.
+   */
+  const unattributed = {
+    amount: 0,
+    sales: new Set(),
+    named_accounts: new Set(),
+    typed_names: 0,
+  };
   /** Which sale fell on which side, so refunds can be put back. */
   const saleAspect = new Map();
 
@@ -218,8 +234,26 @@ const earningsFor = async (year, month) => {
      * everywhere else in the system — it is on the day's takings, the
      * sales sheet and the P&L — it simply builds no department's
      * figure here.
+     *
+     * Counted all the same, under `unattributed`. A head who sold
+     * GH₵2,200 on the road and sees nothing on their row deserves to
+     * be told the money was found and could not be placed, rather
+     * than left to guess between an empty month and a broken screen.
      */
-    if (!ownedBy) continue;
+    if (!ownedBy) {
+      for (const item of sale.items || []) {
+        unattributed.amount += Number(item.total) || 0;
+      }
+      unattributed.sales.add(String(sale._id));
+      for (const sheet of sheets) {
+        if ((sheet.sales || []).some((e) => String(e.sale_id) === String(sale._id))) {
+          if (sheet.agent_user_id) unattributed.named_accounts.add(String(sheet.agent_user_id));
+          else unattributed.typed_names += 1;
+          break;
+        }
+      }
+      continue;
+    }
 
     for (const item of sale.items || []) {
       const row = byAspect.get(ownedBy) || byAspect.get('other');
@@ -254,6 +288,13 @@ const earningsFor = async (year, month) => {
     row.net = money(row.revenue - row.refunded);
     row.sales = row.sales.size;
   }
+
+  byAspect.set('__unattributed', {
+    amount: money(unattributed.amount),
+    sales: unattributed.sales.size,
+    named_accounts: unattributed.named_accounts.size,
+    typed_names: unattributed.typed_names,
+  });
 
   return byAspect;
 };

@@ -392,6 +392,19 @@ export default function Targets() {
         </div>
       ) : (
         <div className="space-y-3">
+          {/*
+            Money found on field sheets that belongs to nowhere. Printed
+            above the rows rather than tucked under them: a head looking
+            at a zero wants to know it was not a quiet month before they
+            read anything else on the screen.
+          */}
+          {data?.unplaced && (
+            <div className="rounded-2xl border-2 border-amber-400 bg-amber-50 p-4 flex gap-3">
+              <FiAlertTriangle className="text-amber-600 shrink-0 mt-0.5" size={18} />
+              <p className="text-sm font-bold text-amber-900">{data.unplaced.note}</p>
+            </div>
+          )}
+
           {/* The editor closes when the save succeeds, not when it is
               attempted: closing on a failed save would hide the figures
               the person still has to correct. */}
