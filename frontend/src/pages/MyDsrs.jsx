@@ -172,9 +172,8 @@ export default function MyDsrs() {
         <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 mb-4 flex gap-3">
           <FiAlertTriangle className="text-amber-600 shrink-0 mt-0.5" size={18} />
           <p className="text-sm font-semibold text-amber-900">
-            Your account runs more than one department, or none at all, so there
-            is no single department to register a seller under. Ask the CEO to
-            add them.
+            {d.blocked_because
+              || 'There is no single department on your account to register a seller under.'}
           </p>
         </div>
       )}

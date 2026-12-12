@@ -85,10 +85,11 @@ test('the role and department are fixed on the server, not sent by the screen', 
 });
 
 /** Guessing would file somebody's selling under a target it is not. */
-test('a head running two departments is told to ask the CEO', () => {
+test('a head with no single department is refused, and told why', () => {
   const add = controller.slice(controller.indexOf('const addMyDsr'));
   assert.ok(add.includes('if (!department)'));
-  assert.ok(/Ask the CEO/.test(add));
+  assert.ok(add.includes('blockedBecause(req.user)'),
+    'the refusal must carry the same reason the screen shows');
 });
 
 /** Everything a head touches here must be their own. */
@@ -138,4 +139,36 @@ test('the account records who registered it, apart from who typed it in', () => 
   assert.match(model, /registered_by: \{/);
   assert.ok(model.includes('created_by'),
     'created_by stays: whose hands typed it is a different fact from whose team they are on');
+});
+
+/**
+ * "More than one department, or none at all" was one sentence covering
+ * two problems with two different fixes, read by somebody standing in
+ * front of the screen wanting to get on with it.
+ */
+test('a head who cannot register anybody is told which problem it is', () => {
+  const why = new Function(`
+    ${controller.slice(controller.indexOf('const departmentsOf'), controller.indexOf('const mine ='))}
+    return blockedBecause;
+  `)();
+
+  const none = why({ departments: [] });
+  assert.match(none, /No department is set on your account/);
+  assert.match(none, /Ask the CEO/, 'and it must name the remedy');
+
+  const many = why({ departments: ['solar', 'networking'] });
+  assert.match(many, /runs 2 departments \(solar, networking\)/,
+    'it should say which ones, so the CEO knows what to change');
+
+  assert.equal(why({ departments: ['solar'] }), null, 'a head with one is not blocked');
+});
+
+/** The screen prints what the server worked out, rather than guessing. */
+test('the screen shows the server’s reason', () => {
+  const page = fs.readFileSync(
+    path.join(__dirname, '..', '..', 'frontend', 'src', 'pages', 'MyDsrs.jsx'), 'utf8'
+  );
+  assert.ok(page.includes('d.blocked_because'));
+  assert.ok(!page.includes('runs more than one department, or none at all'),
+    'the vague sentence must be gone, not merely unused');
 });

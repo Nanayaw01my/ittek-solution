@@ -32,11 +32,36 @@ const labelOf = (key) => (ASPECTS.find((a) => a.key === key) || {}).label || key
  * and guessing would file somebody's selling under a target it does
  * not belong to. They are told to ask the CEO rather than guessed at.
  */
+const departmentsOf = (user) => (user?.departments || [])
+  .map((d) => String(d).toLowerCase().trim())
+  .filter(Boolean);
+
 const departmentOf = (user) => {
-  const runs = (user?.departments || [])
-    .map((d) => String(d).toLowerCase().trim())
-    .filter(Boolean);
+  const runs = departmentsOf(user);
   return runs.length === 1 ? runs[0] : null;
+};
+
+/**
+ * Why a head cannot register anybody, in words that name the remedy.
+ *
+ * "More than one department, or none at all" was one sentence covering
+ * two different problems with two different fixes, read by somebody
+ * standing in front of the screen wanting to get on. The server knows
+ * which it is, so it says.
+ */
+const blockedBecause = (user) => {
+  const runs = departmentsOf(user);
+  if (runs.length === 0) {
+    return 'No department is set on your account yet, so there is nothing to '
+      + 'register a seller under. Ask the CEO to set your department on the '
+      + 'Users screen — the same setting decides what you see on Targets.';
+  }
+  if (runs.length > 1) {
+    return `Your account runs ${runs.length} departments (${runs.join(', ')}), so there `
+      + 'is no single one to register a seller under. Ask the CEO to add them, '
+      + 'or to leave just the department these sellers belong to on your account.';
+  }
+  return null;
 };
 
 const mine = (req) => ({ role: 'Field Agent', registered_by: req.user._id });
@@ -80,6 +105,8 @@ const listMyDsrs = async (req, res) => {
         department_label: department ? labelOf(department) : null,
         /** No single department means nothing can be registered here. */
         may_add: Boolean(department),
+        /** Which of the two it is, and what to do about it. */
+        blocked_because: blockedBecause(req.user),
         dsrs: dsrs.map((d) => ({
           _id: d._id,
           username: d.username,
@@ -108,11 +135,7 @@ const addMyDsr = async (req, res) => {
   try {
     const department = departmentOf(req.user);
     if (!department) {
-      return res.status(400).json({
-        success: false,
-        message: 'Your account runs more than one department, or none. '
-          + 'Ask the CEO to add this seller so the right department is recorded.',
-      });
+      return res.status(400).json({ success: false, message: blockedBecause(req.user) });
     }
 
     const username = String(req.body?.username || '').trim().toLowerCase();
