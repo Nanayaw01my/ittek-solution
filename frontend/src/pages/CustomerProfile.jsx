@@ -209,12 +209,19 @@ export default function CustomerProfile() {
   const [q, setQ] = useState('')
   const [picked, setPicked] = useState(null)
 
+  /**
+   * Runs with an empty box too. The screen used to sit blank until
+   * somebody typed, so it could answer "is this person here?" but not
+   * "who do we have?" — and every name in the shop was already stored.
+   */
   const { data, isFetching } = useQuery({
-    queryKey: ['customer-lookup', q],
-    queryFn: () => lookupCustomers(q).then((r) => r.data),
-    enabled: !picked && q.trim().length > 1,
+    queryKey: ['customer-lookup', q.trim().length > 1 ? q : ''],
+    queryFn: () => lookupCustomers(q.trim().length > 1 ? q : '').then((r) => r.data),
+    enabled: !picked,
+    keepPreviousData: true,
   })
   const customers = data?.customers || []
+  const browsing = q.trim().length < 2
 
   return (
     <div className="space-y-5">
@@ -236,17 +243,28 @@ export default function CustomerProfile() {
             />
           </div>
 
-          {q.trim().length < 2 ? (
+          {/* How many are on screen, and whether that is all of them —
+              said plainly, so a capped list is not mistaken for the
+              whole shop's customers. */}
+          {customers.length > 0 && (
+            <p className="text-[12.5px] font-semibold text-gray-500">
+              {browsing
+                ? (data?.more
+                  ? `The ${customers.length} most recent customers. Search for anyone else.`
+                  : `${customers.length} customer${customers.length === 1 ? '' : 's'}`)
+                : `${customers.length} match${customers.length === 1 ? '' : 'es'}`}
+            </p>
+          )}
+
+          {isFetching && customers.length === 0 ? <LoadingSpinner /> : customers.length === 0 ? (
             <div className="bg-white border border-gray-100 rounded-2xl p-10 text-center">
               <FiUser className="mx-auto text-gray-300" size={34} />
               <p className="mt-2 text-sm text-gray-500">
-                Type a name or number to pull up a customer.
+                {browsing
+                  ? 'No customers yet. They appear here once somebody is served with a name and number.'
+                  : 'Nobody by that name or number.'}
               </p>
             </div>
-          ) : isFetching ? <LoadingSpinner /> : customers.length === 0 ? (
-            <p className="bg-white border border-gray-100 rounded-2xl p-6 text-center text-sm text-gray-500">
-              Nobody by that name or number.
-            </p>
           ) : (
             <div className="space-y-2">
               {customers.map((c) => (
@@ -257,7 +275,12 @@ export default function CustomerProfile() {
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <p className="font-black text-gray-900">{c.name}</p>
-                      <p className="text-xs text-gray-500">{c.phone}</p>
+                      <p className="text-xs text-gray-500">
+                        {c.phone}
+                        {/* When they were last in. The list is ordered by
+                            it, so saying it stops the order looking random. */}
+                        {c.last_seen ? ` · last in ${when(c.last_seen)}` : ''}
+                      </p>
                     </div>
                     <div className="flex flex-wrap gap-1 justify-end flex-shrink-0">
                       {c.sources.map((s) => (

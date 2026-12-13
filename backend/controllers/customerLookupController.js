@@ -41,21 +41,37 @@ const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const lookupCustomers = async (req, res) => {
   try {
     const q = String(req.query.q || '').trim();
-    if (q.length < 2) {
-      return res.status(200).json({ success: true, data: { customers: [] } });
-    }
 
-    const rx = new RegExp(esc(q), 'i');
-    const by = { $or: [{ customer_name: rx }, { customer_phone: rx }] };
+    /**
+     * No search term is a request to browse, not a request for nothing.
+     *
+     * The screen used to sit empty until somebody typed two letters,
+     * which meant the shop could not answer "who do we have?" — only
+     * "is this person here?". An empty box now lists everybody, most
+     * recently seen first, and typing narrows it.
+     */
+    const browsing = q.length < 2;
+
+    const rx = browsing ? null : new RegExp(esc(q), 'i');
+    const by = browsing
+      ? { customer_phone: { $nin: [null, ''] } }
+      : { $or: [{ customer_name: rx }, { customer_phone: rx }] };
     const pick = 'customer_name customer_phone';
 
+    /**
+     * Browsing reads deeper than searching, because the list is folded
+     * by person afterwards: one good customer with thirty sales would
+     * otherwise fill the page on their own and hide everybody else.
+     */
+    const depth = browsing ? 300 : 40;
+
     const [sales, debts, layaways, credits, phones, services] = await Promise.all([
-      Sale.find(by).select(`${pick} sale_date`).sort({ sale_date: -1 }).limit(40).lean(),
-      Debt.find(by).select(pick).limit(40).lean(),
-      Layaway.find(by).select(pick).limit(40).lean(),
-      CreditAgreement.find(by).select(pick).limit(40).lean(),
-      PhoneSale.find(by).select(pick).limit(40).lean(),
-      ServiceCharge.find(by).select(pick).limit(40).lean(),
+      Sale.find(by).select(`${pick} sale_date`).sort({ sale_date: -1 }).limit(depth).lean(),
+      Debt.find(by).select(`${pick} createdAt`).sort({ createdAt: -1 }).limit(depth).lean(),
+      Layaway.find(by).select(`${pick} createdAt`).sort({ createdAt: -1 }).limit(depth).lean(),
+      CreditAgreement.find(by).select(`${pick} createdAt`).sort({ createdAt: -1 }).limit(depth).lean(),
+      PhoneSale.find(by).select(`${pick} createdAt`).sort({ createdAt: -1 }).limit(depth).lean(),
+      ServiceCharge.find(by).select(`${pick} createdAt`).sort({ createdAt: -1 }).limit(depth).lean(),
     ]);
 
     // Folded by the national part of the number, so one person is one row.
@@ -63,6 +79,8 @@ const lookupCustomers = async (req, res) => {
     const add = (row, where) => {
       const key = digits(row.customer_phone).slice(-9);
       if (!key) return;
+      /** When this person was last seen anywhere, for the ordering. */
+      const seen = row.sale_date || row.createdAt || null;
       const existing = found.get(key);
       if (existing) {
         existing.sources.add(where);
@@ -70,12 +88,14 @@ const lookupCustomers = async (req, res) => {
         if ((row.customer_name || '').length > (existing.name || '').length) {
           existing.name = row.customer_name;
         }
+        if (seen && (!existing.seen || seen > existing.seen)) existing.seen = seen;
         return;
       }
       found.set(key, {
         phone: row.customer_phone,
         name: row.customer_name,
         sources: new Set([where]),
+        seen,
       });
     };
 
@@ -86,12 +106,31 @@ const lookupCustomers = async (req, res) => {
     phones.forEach((r) => add(r, 'phone credit'));
     services.forEach((r) => add(r, 'service'));
 
+    /**
+     * Most recently seen first when browsing — the person served this
+     * morning is the one somebody is most likely looking for. A search
+     * keeps the order the sources gave, which already leads with sales.
+     */
+    const all = [...found.values()];
+    if (browsing) {
+      all.sort((a, b) => new Date(b.seen || 0) - new Date(a.seen || 0));
+    }
+
+    const cap = browsing ? 60 : 25;
     return res.status(200).json({
       success: true,
       data: {
-        customers: [...found.values()]
-          .map((c) => ({ ...c, sources: [...c.sources] }))
-          .slice(0, 25),
+        customers: all.slice(0, cap).map((c) => ({
+          phone: c.phone,
+          name: c.name,
+          sources: [...c.sources],
+          last_seen: c.seen || null,
+        })),
+        browsing,
+        /** Told rather than implied, so a short list is not mistaken
+         *  for the whole shop's customers. */
+        more: all.length > cap,
+        showing: Math.min(all.length, cap),
       },
     });
   } catch (err) {
