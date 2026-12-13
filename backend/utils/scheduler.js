@@ -201,6 +201,22 @@ const DAILY_JOBS = [
     },
     run: () => require('./debtChaser').chaseOverdueDebts(),
   },
+  /**
+   * The contact book, from every place a number is written down.
+   *
+   * A sale files its own customer the moment it is saved. Nothing else
+   * does — a layaway, a credit agreement, a guarantor, a supplier — so
+   * those numbers sat in their own collections and the book did not
+   * know about them. This gathers them nightly rather than leaving it
+   * to somebody to remember a button.
+   *
+   * Before the shop opens, because it reads a lot and writes a lot.
+   */
+  {
+    name: 'gather_phone_numbers',
+    hour: 4,
+    run: () => require('./phoneSweep').sweepIntoContacts(),
+  },
   { name: 'overdue_debts', hour: 0, run: () => updateOverdueDebts() },
   { name: 'overdue_layaways', hour: 1, run: () => markOverdueLayaways() },
   { name: 'daily_summary', hour: 23, run: () => sendDailySummary() },

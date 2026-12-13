@@ -237,11 +237,11 @@ export default function ContactBook() {
               <button
                 onClick={() => fillMutation.mutate()}
                 disabled={fillMutation.isPending}
-                title="Gather numbers from past sales into the book"
+                title="Gather every number in the system — sales, layaway, credit, guarantors, suppliers, workers — into the book"
                 className="flex items-center gap-2 px-4 py-2 border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 rounded-xl font-semibold text-sm disabled:opacity-60"
               >
                 <FiDownloadCloud size={15} />
-                {fillMutation.isPending ? 'Gathering…' : 'From past sales'}
+                {fillMutation.isPending ? 'Gathering…' : 'Gather all numbers'}
               </button>
             )}
             <button

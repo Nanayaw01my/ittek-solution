@@ -1,6 +1,7 @@
 const Contact = require('../models/Contact');
 const Sale = require('../models/Sale');
 const { normaliseGhanaPhone } = require('../utils/phone');
+const { sweepIntoContacts } = require('../utils/phoneSweep');
 
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -151,74 +152,37 @@ const updateContact = async (req, res) => {
  */
 const backfillContacts = async (req, res) => {
   try {
-    const rows = await Sale.aggregate([
-      { $match: { customer_phone: { $nin: [null, ''] } } },
-      {
-        $group: {
-          _id: '$customer_phone',
-          name: { $last: '$customer_name' },
-          first_seen: { $min: '$sale_date' },
-          last_seen: { $max: '$sale_date' },
-          visits: { $sum: 1 },
-          total_spent: { $sum: '$total_amount' },
-        },
-      },
-    ]);
+    /**
+     * Every place a number is written down, not just sales.
+     *
+     * The book used to be built from the till alone, so a man on a
+     * twelve-week credit agreement who had never bought over the
+     * counter was not in it — his number was in the system the whole
+     * time, in a collection nothing read.
+     *
+     * The same function the nightly job runs. Two copies of this would
+     * drift, and one of them would become the one that "works".
+     */
+    const { added, updated, people, perSource } = await sweepIntoContacts();
 
-    // Several written forms of one number collapse to a single row, so the
-    // totals have to be added up here rather than written straight out.
-    const merged = new Map();
-    let skipped = 0;
-    for (const r of rows) {
-      const phone = normaliseGhanaPhone(r._id);
-      if (!phone) { skipped += 1; continue; }
-      const prev = merged.get(phone);
-      if (!prev) {
-        merged.set(phone, {
-          phone,
-          name: (r.name || '').trim(),
-          first_seen: r.first_seen || new Date(),
-          last_seen: r.last_seen || new Date(),
-          visits: r.visits || 0,
-          total_spent: r.total_spent || 0,
-        });
-        continue;
-      }
-      prev.visits += r.visits || 0;
-      prev.total_spent += r.total_spent || 0;
-      if (r.name && !prev.name) prev.name = r.name.trim();
-      if (r.first_seen && r.first_seen < prev.first_seen) prev.first_seen = r.first_seen;
-      if (r.last_seen && r.last_seen > prev.last_seen) prev.last_seen = r.last_seen;
-    }
-
-    let added = 0;
-    let updated = 0;
-    for (const c of merged.values()) {
-      const existing = await Contact.findOne({ phone: c.phone }).select('_id name').lean();
-      await Contact.findOneAndUpdate(
-        { phone: c.phone },
-        {
-          $set: {
-            // Counts are rewritten rather than added to, so running this twice
-            // does not double everybody's visits.
-            visits: c.visits,
-            total_spent: Number(c.total_spent.toFixed(2)),
-            last_seen: c.last_seen,
-            ...(c.name ? { name: c.name } : {}),
-          },
-          $setOnInsert: { phone: c.phone, first_seen: c.first_seen },
-        },
-        { upsert: true, setDefaultsOnInsert: true }
-      );
-      if (existing) updated += 1; else added += 1;
-    }
+    /** What each place contributed, so a source that held nothing can
+     *  be told from one that was never asked. */
+    const swept = perSource
+      .filter((row) => row.rows > 0 || row.error)
+      .map((row) => ({
+        label: row.label,
+        field: `${row.model}.${row.field || row.phone}`,
+        rows: row.rows,
+        error: row.error,
+      }));
 
     return res.status(200).json({
       success: true,
       message: added || updated
-        ? `${added} added, ${updated} updated${skipped ? `, ${skipped} skipped as unusable numbers` : ''}.`
-        : 'No numbers found on past sales.',
-      data: { added, updated, skipped },
+        ? `${added} added, ${updated} updated — ${people} numbers from `
+          + `${swept.filter((r) => !r.error).length} places in the system.`
+        : 'No phone numbers found anywhere in the system yet.',
+      data: { added, updated, people, sources: swept },
     });
   } catch (err) {
     console.error('Backfill contacts error:', err.stack || err.message);
