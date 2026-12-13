@@ -10,9 +10,14 @@ const layout = fs.readFileSync(
   path.join(__dirname, '..', '..', 'frontend', 'src', 'components', 'Layout.jsx'), 'utf8'
 );
 
-/** The season rule, lifted out and run against real dates. */
+/**
+ * The season rule, lifted out and run against real dates. Sliced to
+ * where the component starts — an earlier boundary was a comment that
+ * has since been deleted, and the slice silently swallowed the whole
+ * component.
+ */
 const inSeason = new Function(`
-  ${src.slice(src.indexOf('const SEASON ='), src.indexOf('/** One key per day')).replace(/^export /gm, '')}
+  ${src.slice(src.indexOf('const SEASON ='), src.indexOf('export default function')).replace(/^export /gm, '')}
   return inSeason;
 `)();
 
@@ -45,19 +50,22 @@ test('it stays away the rest of the year', () => {
   }
 });
 
-/** A greeting must never be the thing that stops the till loading. */
-test('storage failures cannot break the screen', () => {
-  const reads = src.match(/localStorage\.(getItem|setItem)/g) || [];
-  assert.ok(reads.length >= 2, 'it both reads and writes the dismissal');
-  const guarded = src.match(/try \{/g) || [];
-  assert.equal(guarded.length, reads.length,
-    'every localStorage call must sit in its own try — it throws in a private window');
+/**
+ * The shop wants it up for the season, on every screen, for everybody.
+ * It was dismissible at first and they asked for that to go.
+ */
+test('there is no way to dismiss it', () => {
+  assert.ok(!/localStorage/.test(src),
+    'nothing is remembered about it, because there is nothing to remember');
+  assert.ok(!/useState/.test(src), 'and it holds no state of its own');
+  assert.ok(!/aria-label="Hide/.test(src), 'the × is gone');
 });
 
-/** Dismissing is for the day, not for the season. */
-test('waving it away clears today only', () => {
-  assert.ok(src.includes('ittek_xmas_${now.getFullYear()}_${now.getMonth() + 1}_${now.getDate()}'),
-    'the key carries the date, so tomorrow is a fresh one');
+/** The season is the only thing that takes it off. */
+test('the season is the only thing that hides it', () => {
+  const returns = src.match(/if \(.+?\) return null/g) || [];
+  assert.deepEqual(returns, ['if (!inSeason()) return null'],
+    'exactly one condition hides the greeting, and it is the date');
 });
 
 /** Every screen, from one place. */
@@ -68,7 +76,7 @@ test('it is mounted once, above the page content', () => {
 });
 
 /** The tree is decoration; a screen reader should skip it. */
-test('the tree is hidden from screen readers and the × is labelled', () => {
-  assert.ok(src.includes('aria-hidden="true"'));
-  assert.ok(src.includes('aria-label="Hide the Christmas greeting for today"'));
+test('the tree is hidden from screen readers', () => {
+  assert.ok(src.includes('aria-hidden="true"'),
+    '"Christmas tree" read aloud before the greeting is noise');
 });

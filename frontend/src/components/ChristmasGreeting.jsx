@@ -1,13 +1,12 @@
-import React, { useState } from 'react'
-import { FiX } from 'react-icons/fi'
+import React from 'react'
 import useAuthStore from '../store/authStore'
 
 /**
  * The shop's Christmas greeting, at the top of every staff screen.
  *
- * It takes space on a screen somebody is working on, so two things are
- * true of it: it goes away when the season does, and it goes away when
- * the person asks it to.
+ * There is no way to dismiss it: the shop wants it up for the season,
+ * on every screen, for everybody. It goes away when the season does
+ * and not before.
  */
 
 /**
@@ -33,39 +32,10 @@ export function inSeason(now = new Date()) {
   return false
 }
 
-/** One key per day, so dismissing it clears today and not the season. */
-const dismissKey = (now = new Date()) =>
-  `ittek_xmas_${now.getFullYear()}_${now.getMonth() + 1}_${now.getDate()}`
-
-/**
- * Whether this person has already waved it away today.
- *
- * Wrapped, because localStorage throws in a private window and on a
- * device with site data blocked — and a greeting must never be the
- * thing that stops the till loading.
- */
-const dismissedToday = () => {
-  try {
-    return window.localStorage.getItem(dismissKey()) === '1'
-  } catch {
-    return false
-  }
-}
-
 export default function ChristmasGreeting() {
   const { user } = useAuthStore()
-  const [gone, setGone] = useState(dismissedToday)
 
-  if (gone || !inSeason()) return null
-
-  const dismiss = () => {
-    setGone(true)
-    try {
-      window.localStorage.setItem(dismissKey(), '1')
-    } catch {
-      // Cleared for this view all the same; it returns tomorrow either way.
-    }
-  }
+  if (!inSeason()) return null
 
   return (
     <div className="px-4 sm:px-6 pt-4 sm:pt-6">
@@ -84,16 +54,6 @@ export default function ChristmasGreeting() {
         >
           🎄
         </div>
-
-        <button
-          type="button"
-          onClick={dismiss}
-          aria-label="Hide the Christmas greeting for today"
-          className="absolute right-2 top-2 w-8 h-8 rounded-full grid place-items-center
-                     text-white/60 hover:text-white hover:bg-white/10 transition-colors"
-        >
-          <FiX size={16} />
-        </button>
 
         <p className="text-amber-300 font-black text-[10px] tracking-[0.2em] uppercase">
           {new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}
