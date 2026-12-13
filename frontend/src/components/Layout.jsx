@@ -15,6 +15,7 @@ import {
 import { TARGET_ROLES, maySettleFieldSheet } from '../config/pageAccess'
 import { logout as apiLogout } from '../api/auth'
 import toast from 'react-hot-toast'
+import ChristmasGreeting from './ChristmasGreeting'
 import OfflineBanner from './OfflineBanner'
 import LocaleSwitcher from './LocaleSwitcher'
 import HelpAssistant from './HelpAssistant'
@@ -630,6 +631,12 @@ export default function Layout() {
 
         {/* Page content */}
         <main className="flex-1 overflow-auto">
+          {/*
+            Above the page rather than inside it, so every screen carries
+            it without each page having to remember. It takes itself off
+            after 1 January, and anybody can wave it away for the day.
+          */}
+          <ChristmasGreeting />
           <Outlet />
         </main>
       </div>
