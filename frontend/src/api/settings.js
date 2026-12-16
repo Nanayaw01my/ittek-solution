@@ -76,3 +76,8 @@ export const globalSearch = (body) => api.post('/search', body)
 export const getStaffSalesSummary = (params) => api.get('/staff-sales/summary', { params })
 export const getStaffSales = (params) => api.get('/staff-sales/sales', { params })
 export const getSaleTrail = (id) => api.get(`/staff-sales/sale/${id}`)
+
+/** The weekly copies in the shop's own Google Drive. */
+export const getDriveBackups = () => api.get('/backup/drive')
+/** Run the weekly Google Drive copy now, rather than waiting for Sunday. */
+export const driveBackupNow = () => api.post('/backup/drive', {}, { timeout: 0 })

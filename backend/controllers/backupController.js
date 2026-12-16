@@ -13,7 +13,10 @@ const { listBackups, cloudConfigured, uploadBackup, pruneBackups } = require('..
  */
 const Settings = require('../models/Settings');
 const { sendEmail, mailAccount } = require('../utils/email');
-const { backupAddress, MAX_ATTACHMENT_BYTES, human } = require('../utils/autoBackup');
+const {
+  backupAddress, MAX_ATTACHMENT_BYTES, human, runWeeklyOffsiteBackup,
+} = require('../utils/autoBackup');
+const { driveConfigured, listDriveBackups, folderId } = require('../utils/googleDrive');
 
 const gzip = promisify(zlib.gzip);
 
@@ -279,7 +282,90 @@ const backupOffsiteNow = async (req, res) => {
   }
 };
 
+
+/**
+ * GET /api/backup/drive — the weekly copies in the shop's Google Drive.
+ *
+ * Reported separately from the Cloudinary list because they are the
+ * answer to a different worry. The Cloudinary copies cover "the
+ * database broke last night"; these cover "the Cloudinary account is
+ * gone", and an owner should be able to see at a glance that the
+ * second line exists.
+ */
+const getDriveBackups = async (req, res) => {
+  try {
+    if (!driveConfigured()) {
+      return res.status(200).json({
+        success: true,
+        data: {
+          configured: false,
+          backups: [],
+          /** Named exactly, because the next question is always which one. */
+          missing: [
+            process.env.GOOGLE_DRIVE_KEY || process.env.GOOGLE_DRIVE_EMAIL
+              ? null : 'GOOGLE_DRIVE_KEY',
+            process.env.GOOGLE_DRIVE_FOLDER_ID ? null : 'GOOGLE_DRIVE_FOLDER_ID',
+          ].filter(Boolean),
+          message: 'The weekly Google Drive copy is not set up on this server.',
+        },
+      });
+    }
+
+    const backups = await listDriveBackups();
+    return res.status(200).json({
+      success: true,
+      data: {
+        configured: true,
+        backups: backups.map((f) => ({
+          id: f.id,
+          name: f.name,
+          bytes: Number(f.size) || 0,
+          size: human(Number(f.size) || 0),
+          created_at: f.createdTime,
+        })),
+        folder_id: folderId(),
+      },
+    });
+  } catch (err) {
+    console.error('Drive backup list error:', err.stack || err.message);
+    return res.status(502).json({
+      success: false,
+      message: `Could not read the Google Drive copies: ${err.message}`,
+    });
+  }
+};
+
+/**
+ * POST /api/backup/drive — run the weekly copy now.
+ *
+ * The job runs at three on a Sunday morning, which is no use to
+ * somebody who has just pasted a service account key in and wants to
+ * know whether they pasted it right. This does the same work and
+ * reports what happened in words.
+ */
+const driveBackupNow = async (req, res) => {
+  try {
+    const said = await runWeeklyOffsiteBackup();
+    const ok = driveConfigured();
+    return res.status(ok ? 200 : 400).json({
+      success: ok,
+      message: said,
+      data: { configured: ok },
+    });
+  } catch (err) {
+    console.error('Drive backup error:', err.stack || err.message);
+    /**
+     * Google's own words reach the screen. "Check the folder id, and
+     * that the folder is shared with the service account" is the whole
+     * answer most of the time, and burying it under "backup failed"
+     * would leave somebody guessing at four separate settings.
+     */
+    return res.status(502).json({ success: false, message: err.message });
+  }
+};
+
 module.exports = {
+  getDriveBackups, driveBackupNow,
   createManualBackup, getSummary, getHistory, restoreBackup, getCloudBackups,
   emailBackupNow, backupOffsiteNow,
 };

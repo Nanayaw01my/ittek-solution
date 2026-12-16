@@ -1,8 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { FiDownload, FiUpload, FiDatabase, FiAlertTriangle, FiCloud, FiExternalLink, FiMail, FiUploadCloud } from 'react-icons/fi'
-import { createBackup, restoreBackup, getBackupHistory, getBackupSummary, getCloudBackups, emailBackupNow, backupOffsiteNow } from '../api/settings'
+import { FiDownload, FiUpload, FiDatabase, FiAlertTriangle, FiCloud, FiExternalLink, FiMail, FiUploadCloud, FiHardDrive } from 'react-icons/fi'
+import { createBackup, restoreBackup, getBackupHistory, getBackupSummary, getCloudBackups, emailBackupNow, backupOffsiteNow, getDriveBackups, driveBackupNow } from '../api/settings'
 import useAuthStore from '../store/authStore'
 import PageHeader from '../components/PageHeader'
 import { formatDateTime } from '../utils/helpers'
@@ -38,6 +38,7 @@ export default function Backup() {
   const [emailing, setEmailing] = useState(false)
   const [emailTo, setEmailTo] = useState('')
   const [offsiting, setOffsiting] = useState(false)
+  const [driving, setDriving] = useState(false)
   const [restoring, setRestoring] = useState(false)
   const [selectedFile, setSelectedFile] = useState(null)
   const [showConfirm, setShowConfirm] = useState(false)
@@ -61,6 +62,19 @@ export default function Backup() {
   const { data: cloud, isLoading: loadingCloud } = useQuery({
     queryKey: ['cloud-backups'],
     queryFn: () => getCloudBackups().then(r => r.data),
+  })
+
+  /**
+   * The weekly copies in the shop's own Google Drive.
+   *
+   * Asked for separately from the Cloudinary list because they answer
+   * a different worry. Those cover "the database broke last night";
+   * these cover "the Cloudinary account is gone", and an owner should
+   * be able to see at a glance that the second line exists.
+   */
+  const { data: drive, isLoading: loadingDrive } = useQuery({
+    queryKey: ['drive-backups'],
+    queryFn: () => getDriveBackups().then(r => r.data),
   })
 
   // What is actually in the database right now, so the button is not a leap
@@ -109,6 +123,23 @@ export default function Backup() {
       toast.error(err.response?.data?.message || 'Could not email it', { duration: 14000 })
     } finally {
       setEmailing(false)
+    }
+  }
+
+  const handleDrive = async () => {
+    setDriving(true)
+    try {
+      const res = await driveBackupNow()
+      toast.success(res.data?.message || 'Saved to Google Drive.', { duration: 9000 })
+      queryClient.invalidateQueries({ queryKey: ['drive-backups'] })
+    } catch (err) {
+      // Google's own words. "Check the folder id, and that the folder is
+      // shared with the service account" is the whole answer most of the
+      // time, and "failed" cannot be acted on.
+      toast.error(err.response?.data?.message || 'Could not save to Google Drive',
+        { duration: 16000 })
+    } finally {
+      setDriving(false)
     }
   }
 
@@ -360,6 +391,85 @@ export default function Backup() {
           <div className="bg-gray-50 rounded-xl border border-gray-200 p-6 flex flex-col items-center justify-center text-center">
             <FiAlertTriangle size={32} className="text-gray-300 mb-3" />
             <p className="text-sm text-gray-500">Only Super Admins can restore backups</p>
+          </div>
+        )}
+      </div>
+
+      {/*
+        The weekly copy, in the shop's own Google Drive.
+
+        Above the Cloudinary list, because it is the one that answers
+        the worst case: not "the database broke" but "the backup
+        account is gone". A year of Sundays in a folder the owner can
+        open in their own browser.
+      */}
+      <div className="bg-white rounded-xl border border-gray-200 overflow-hidden mb-6">
+        <div className="px-5 py-4 border-b border-gray-100 flex items-center gap-3 flex-wrap">
+          <FiHardDrive size={18} className="text-green-600 flex-shrink-0" />
+          <div className="flex-1 min-w-[12rem]">
+            <h3 className="font-bold text-gray-900">Weekly copy — Google Drive</h3>
+            <p className="text-xs text-gray-500">
+              Every Sunday, into your own Drive. A year is kept.
+            </p>
+          </div>
+          <button
+            onClick={handleDrive}
+            disabled={driving}
+            className="flex items-center gap-1.5 px-3 py-2 border border-green-600 text-green-700
+                       rounded-xl text-xs font-bold hover:bg-green-50 disabled:opacity-60 flex-shrink-0"
+          >
+            <FiUploadCloud size={14} /> {driving ? 'Saving…' : 'Save one now'}
+          </button>
+        </div>
+
+        {loadingDrive ? (
+          <div className="p-6 space-y-3">
+            {Array(2).fill(0).map((_, i) => (
+              <div key={i} className="h-12 bg-gray-100 rounded-xl animate-pulse" />
+            ))}
+          </div>
+        ) : drive?.configured === false ? (
+          <div className="px-5 py-6 text-sm text-gray-600">
+            <p className="font-semibold text-gray-800">The weekly Google Drive copy is not set up.</p>
+            <p className="text-xs text-gray-500 mt-1 leading-relaxed">
+              The nightly backup is still running and still going off-site. This is the
+              second line — a copy in your own Drive, so losing the backup account does
+              not lose the backups.
+            </p>
+            {/* Named exactly. "Not configured" leaves somebody guessing
+                at which of four settings is the missing one. */}
+            {(drive?.missing || []).length > 0 && (
+              <p className="text-xs font-bold text-amber-700 mt-2">
+                Still needed on the server: {drive.missing.join(' and ')}
+              </p>
+            )}
+          </div>
+        ) : (drive?.backups || []).length === 0 ? (
+          <p className="text-center py-10 text-gray-400 text-sm">
+            Nothing in the Drive folder yet — the first copy is taken on Sunday,
+            or press Save one now.
+          </p>
+        ) : (
+          <div className="divide-y divide-gray-100">
+            {(drive.backups || []).map((f) => (
+              <div key={f.id} className="px-5 py-3 flex items-center justify-between gap-3 text-sm">
+                <div className="min-w-0">
+                  <p className="font-semibold truncate">{f.name}</p>
+                  <p className="text-xs text-gray-500">
+                    {formatDateTime(f.created_at)}{f.size ? ` · ${f.size}` : ''}
+                  </p>
+                </div>
+                {/* Opens in Drive, where the owner is already signed in.
+                    Nothing here hands out a link that outlives that. */}
+                <a
+                  href={`https://drive.google.com/file/d/${f.id}/view`}
+                  target="_blank" rel="noreferrer"
+                  className="text-xs font-bold text-green-700 hover:underline flex-shrink-0"
+                >
+                  Open in Drive
+                </a>
+              </div>
+            ))}
           </div>
         )}
       </div>

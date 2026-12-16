@@ -217,6 +217,24 @@ const DAILY_JOBS = [
     hour: 4,
     run: () => require('./phoneSweep').sweepIntoContacts(),
   },
+  /**
+   * The weekly copy into the shop's own Google Drive.
+   *
+   * Sunday, because the shop's week has ended and the copy then
+   * covers a whole one. Three in the morning, after the nightly
+   * backup at two: if both the night's work and the week's are going
+   * to run, better they do not read the database at the same moment.
+   *
+   * Worth retrying — a week without its off-site copy is the whole
+   * point of having one.
+   */
+  {
+    name: 'weekly_offsite_backup',
+    dayOfWeek: 0,
+    hour: 3,
+    retryOnFail: true,
+    run: () => require('./autoBackup').runWeeklyOffsiteBackup(),
+  },
   { name: 'overdue_debts', hour: 0, run: () => updateOverdueDebts() },
   { name: 'overdue_layaways', hour: 1, run: () => markOverdueLayaways() },
   { name: 'daily_summary', hour: 23, run: () => sendDailySummary() },
@@ -266,6 +284,17 @@ const runDueJobs = async ({ reason = 'timer' } = {}) => {
   };
 
   for (const job of DAILY_JOBS) {
+    /**
+     * A weekly job names the day it wants. Everything else runs every
+     * day, as it always has — the field is absent on all of them, so
+     * adding it changed nothing about any existing job.
+     *
+     * The claim row is keyed on { job, day }, so a weekly job simply
+     * finds no day to claim for six days out of seven. There is no
+     * separate weekly bookkeeping to go wrong.
+     */
+    if (job.dayOfWeek !== undefined && now.getUTCDay() !== job.dayOfWeek) continue;
+
     const hour = await hourFor(job);
     if (now.getUTCHours() < hour) continue;
 

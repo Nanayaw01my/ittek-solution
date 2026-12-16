@@ -5,7 +5,7 @@ const { requireLevel, requireRoles } = require('../middleware/rbac');
 const { auditLog } = require('../middleware/auditLogger');
 const {
   createManualBackup, getSummary, getHistory, restoreBackup, getCloudBackups,
-  emailBackupNow, backupOffsiteNow,
+  emailBackupNow, backupOffsiteNow, getDriveBackups, driveBackupNow,
 } = require('../controllers/backupController');
 
 // CEO (3) and Super Admin (4)
@@ -28,6 +28,11 @@ router.get('/cloud', getCloudBackups);
 router.post('/email', auditLog('EMAIL_BACKUP'), emailBackupNow);
 // And the copy that does not depend on mail working at all.
 router.post('/offsite', auditLog('OFFSITE_BACKUP'), backupOffsiteNow);
+
+// The weekly copy in the shop's own Google Drive: what is there, and
+// running one now rather than waiting for Sunday to find out it works.
+router.get('/drive', getDriveBackups);
+router.post('/drive', auditLog('DRIVE_BACKUP'), driveBackupNow);
 
 // Restore: Super Admin only. It empties the database and writes the file over
 // the top of it.

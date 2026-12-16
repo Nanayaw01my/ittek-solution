@@ -14,6 +14,7 @@ const { sendEmail } = require('./email');
 const Settings = require('../models/Settings');
 const { notifyOwners } = require('./notify');
 const { uploadBackup, pruneBackups, cloudConfigured } = require('./cloudBackup');
+const { driveConfigured, uploadToDrive, pruneDriveBackups } = require('./googleDrive');
 
 const gzip = promisify(zlib.gzip);
 
@@ -220,4 +221,74 @@ const runNightlyBackup = async () => {
   return `${human(packed.length)} ${where} — ${summary}.`;
 };
 
-module.exports = { runNightlyBackup, backupAddress, MAX_ATTACHMENT_BYTES, human };
+
+/**
+ * The weekly copy, into the shop's own Google Drive.
+ *
+ * The nightly job keeps thirty nights on Cloudinary. That is one
+ * company: if the account is lost, suspended or stops being paid for,
+ * every copy goes at once. This is the second line, and the only
+ * thing that makes it a second line is that it is somewhere else —
+ * a folder the owner can open in their own browser, under their own
+ * Google account, with a year of Sundays in it.
+ *
+ * It makes its own backup rather than reusing the night's. Reaching
+ * back for last night's file would mean the weekly copy is only as
+ * good as the nightly job, and the whole point is that it does not
+ * depend on it.
+ */
+const runWeeklyOffsiteBackup = async () => {
+  if (!driveConfigured()) {
+    /**
+     * Said out loud, once. A backup nobody is told about is
+     * indistinguishable from no backup, and the shop asked for this
+     * one specifically — silence would let them believe it is running.
+     */
+    await notifyOwners({
+      type: 'system',
+      title: 'The weekly Google Drive backup is not set up',
+      message: 'The nightly backup is still running. The weekly copy to Google Drive '
+        + 'needs a service account and a folder id on the server before it can start.',
+      link: '/backup',
+      tag: 'drive-not-set-up',
+    }).catch(() => {});
+    return 'Google Drive is not set up.';
+  }
+
+  const settings = await Settings.findOne().select('company_name').lean();
+  const backup = await createBackup();
+  const packed = await gzip(Buffer.from(backup.json, 'utf8'));
+
+  /**
+   * Named by the week it covers, so the folder sorts and reads as a
+   * list of weeks rather than a pile of timestamps.
+   */
+  const now = new Date();
+  const stamp = now.toISOString().slice(0, 10);
+  const name = `ittek-weekly-${stamp}.json.gz`;
+
+  const file = await uploadToDrive({ name, data: packed });
+
+  /** Housekeeping, and never the reason the job is recorded as failed. */
+  const pruned = await pruneDriveBackups();
+
+  const summary = `${backup.meta.document_count} records across ${backup.meta.collection_count} collections`;
+
+  await notifyOwners({
+    type: 'system',
+    title: 'Weekly backup saved to Google Drive',
+    message: `${name} — ${human(packed.length)}, ${summary}.`
+      + (pruned ? ` ${pruned} old cop${pruned === 1 ? 'y' : 'ies'} removed.` : ''),
+    link: '/backup',
+    tag: 'drive-weekly-ok',
+  }).catch(() => {});
+
+  const shop = settings?.company_name || 'ITTEK Solution';
+  return `${shop}: ${human(packed.length)} to Google Drive as ${name} — ${summary}.`
+    + (file?.id ? ` (id ${file.id})` : '');
+};
+
+module.exports = {
+  runNightlyBackup, runWeeklyOffsiteBackup,
+  backupAddress, MAX_ATTACHMENT_BYTES, human,
+};

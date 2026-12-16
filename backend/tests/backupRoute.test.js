@@ -31,15 +31,22 @@ Module._load = function (req) {
     requireLevel: stub('requireLevel'), requireRoles: stub('requireRoles'),
   };
   if (req.includes('middleware/auditLogger')) return { auditLog: stub('auditLog') };
-  if (req.includes('controllers/backupController')) return {
-    createManualBackup: (q, r) => r.end('FILE'),
-    getSummary: (q, r) => r.end('{}'),
-    getHistory: (q, r) => r.end('{}'),
-    restoreBackup: (q, r) => r.end('{}'),
-    getCloudBackups: (q, r) => r.end('{}'),
-    emailBackupNow: (q, r) => r.end('{}'),
-    backupOffsiteNow: (q, r) => r.end('{}'),
-  };
+  /**
+   * Any handler the routes ask for, rather than a list kept by hand.
+   *
+   * The list was a list, so adding a route to the file broke a test
+   * about routing with "Route.get() requires a callback function" —
+   * which says nothing about what is actually wrong. What this test
+   * checks is which paths exist and what guards them; which handlers
+   * the controller exports is the controller's business.
+   */
+  if (req.includes('controllers/backupController')) {
+    return new Proxy({}, {
+      get: (_t, name) => (name === 'createManualBackup'
+        ? (q, r) => r.end('FILE')
+        : (q, r) => r.end('{}')),
+    });
+  }
   return orig.apply(this, arguments);
 };
 const router = require(path.join(__dirname, '..', 'routes/backup.js'));
