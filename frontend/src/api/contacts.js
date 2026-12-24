@@ -12,3 +12,10 @@ export const createContact = (data) => api.post('/contacts', data)
 export const updateContact = (id, data) => api.put(`/contacts/${id}`, data)
 /** Gather every number already sitting in a past sale into the book. */
 export const backfillContacts = () => api.post('/contacts/backfill')
+
+/**
+ * A list of numbers pasted in from somewhere else. With preview, it
+ * reports what it would do and writes nothing.
+ */
+export const importContacts = (text, preview = false) =>
+  api.post('/contacts/import', { text, preview })

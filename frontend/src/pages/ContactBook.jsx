@@ -4,9 +4,11 @@ import { useForm } from 'react-hook-form'
 import toast from 'react-hot-toast'
 import {
   FiPlus, FiSearch, FiUsers, FiPhone, FiEdit2, FiSlash, FiGift, FiDownloadCloud, FiSend,
+  FiClipboard,
 } from 'react-icons/fi'
 import {
   getContacts, getContactsSummary, createContact, updateContact, backfillContacts,
+  importContacts,
 } from '../api/contacts'
 import { formatCurrency, formatDate } from '../utils/helpers'
 import { isOwner } from '../config/pageAccess'
@@ -103,6 +105,143 @@ function ContactForm({ contact, onSubmit, loading }) {
   )
 }
 
+
+/**
+ * A list of numbers, pasted in.
+ *
+ * Previewed before anything is written. A pasted list is somebody
+ * else's data, often out of a spreadsheet, and the one thing worse
+ * than not importing it is importing it wrong — a number read badly
+ * is a stranger getting the shop's messages.
+ */
+function PasteNumbers({ onClose, onDone }) {
+  const [text, setText] = useState('')
+  const [look, setLook] = useState(null)
+  const [busy, setBusy] = useState(false)
+
+  const check = async () => {
+    setBusy(true)
+    try {
+      const res = await importContacts(text, true)
+      setLook(res.data)
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Could not read that list')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const save = async () => {
+    setBusy(true)
+    try {
+      const res = await importContacts(text, false)
+      toast.success(res.data?.message || 'Added.', { duration: 9000 })
+      onDone()
+      onClose()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Could not add them')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal isOpen onClose={onClose} title="Paste a list of numbers" size="lg">
+      <div className="p-5 space-y-4">
+        <p className="text-[13px] font-semibold text-gray-500">
+          One per line. Any shape works — 050 276 3209, 233 50 276 3209,
+          +233&nbsp;50&nbsp;276&nbsp;3209. A name beside the number is taken
+          too, and the same number twice is one person.
+        </p>
+
+        <textarea
+          value={text}
+          onChange={(e) => { setText(e.target.value); setLook(null) }}
+          rows={10}
+          aria-label="The list of numbers"
+          placeholder={'050 276 3209\n053 801 5565\nKofi Mensah, 024 066 4272'}
+          className="w-full px-3 py-2.5 border-2 border-gray-200 rounded-xl font-mono text-[13px]
+                     focus:border-orange-500 outline-none"
+        />
+
+        {/* What it read, before any of it is written. */}
+        {look && (
+          <div className="rounded-xl border-2 border-gray-200 p-4 space-y-2">
+            <p className="font-black text-gray-900">
+              {look.found} number{look.found === 1 ? '' : 's'} read from {look.lines} line
+              {look.lines === 1 ? '' : 's'}
+            </p>
+            <ul className="text-[13px] font-semibold text-gray-600 space-y-0.5">
+              <li>• <b className="text-green-700">{look.adding}</b> new, to be added</li>
+              {look.already_there > 0 && (
+                <li>• {look.already_there} already in the book — left alone</li>
+              )}
+              {look.naming > 0 && <li>• {look.naming} already there will get a name</li>}
+              {look.unreadable?.length > 0 && (
+                <li className="text-amber-700">
+                  • {look.unreadable.length} line
+                  {look.unreadable.length === 1 ? '' : 's'} could not be read
+                </li>
+              )}
+            </ul>
+
+            {/* The lines it could not read, shown back. A line nobody is
+                told about is a customer quietly missing from the book. */}
+            {look.unreadable?.length > 0 && (
+              <div className="bg-amber-50 border border-amber-200 rounded-lg p-2">
+                <p className="text-[11px] font-black text-amber-800 uppercase tracking-wide mb-1">
+                  Not added
+                </p>
+                <ul className="text-[12px] font-mono text-amber-900 space-y-0.5">
+                  {look.unreadable.slice(0, 6).map((l, i) => <li key={i}>{l}</li>)}
+                  {look.unreadable.length > 6 && (
+                    <li className="font-sans font-semibold">
+                      …and {look.unreadable.length - 6} more
+                    </li>
+                  )}
+                </ul>
+              </div>
+            )}
+
+            {(look.sample || []).length > 0 && (
+              <div>
+                <p className="text-[11px] font-black text-gray-500 uppercase tracking-wide mb-1">
+                  The first few, as read
+                </p>
+                <ul className="text-[12.5px] font-mono text-gray-700 space-y-0.5">
+                  {look.sample.map((c) => (
+                    <li key={c.phone}>{c.phone}{c.name ? ` — ${c.name}` : ''}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="flex gap-2">
+          <button onClick={onClose}
+                  className="flex-1 py-2.5 rounded-xl font-bold border-2 border-gray-200">
+            Cancel
+          </button>
+          {!look ? (
+            <button onClick={check} disabled={busy || !text.trim()}
+                    className="flex-1 py-2.5 rounded-xl font-bold border-2 border-orange-500
+                               text-orange-600 disabled:opacity-60">
+              {busy ? 'Reading…' : 'Check the list'}
+            </button>
+          ) : (
+            <button onClick={save} disabled={busy || look.adding === 0}
+                    className="flex-1 py-2.5 rounded-xl font-bold bg-orange-500 text-white
+                               disabled:opacity-60">
+              {busy ? 'Adding…' : `Add ${look.adding} number${look.adding === 1 ? '' : 's'}`}
+            </button>
+          )}
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
 export default function ContactBook() {
   const queryClient = useQueryClient()
   const { user } = useAuthStore()
@@ -112,6 +251,7 @@ export default function ContactBook() {
   const [sort, setSort] = useState('last_seen')
   const [page, setPage] = useState(1)
   const [showAdd, setShowAdd] = useState(false)
+  const [importing, setImporting] = useState(false)
   const [editing, setEditing] = useState(null)
   const [messaging, setMessaging] = useState(false)
 
@@ -250,6 +390,16 @@ export default function ContactBook() {
             >
               <FiPlus size={16} /> Add customer
             </button>
+            {/* A list from somewhere else — a spreadsheet, a paper book,
+                the numbers taken at a roadshow. Typing forty of them in
+                one at a time means nobody does it. */}
+            <button
+              onClick={() => setImporting(true)}
+              title="Paste a list of numbers from a spreadsheet or a note"
+              className="flex items-center gap-2 px-4 py-2 border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 rounded-xl font-semibold text-sm"
+            >
+              <FiClipboard size={15} /> Paste a list
+            </button>
             {/* The reason the book exists: saying something to all of them
                 at once, without writing it out forty times. */}
             <button
@@ -326,6 +476,13 @@ export default function ContactBook() {
           title="Message your customers"
           onClose={() => setMessaging(false)}
           onSent={() => queryClient.invalidateQueries({ queryKey: ['contacts'] })}
+        />
+      )}
+
+      {importing && (
+        <PasteNumbers
+          onClose={() => setImporting(false)}
+          onDone={() => queryClient.invalidateQueries({ queryKey: ['contacts'] })}
         />
       )}
 

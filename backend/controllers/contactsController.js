@@ -269,4 +269,207 @@ const createContact = async (req, res) => {
   }
 };
 
-module.exports = { getContacts, getContactsSummary, createContact, updateContact, backfillContacts };
+
+/**
+ * POST /api/contacts/import
+ *
+ * A list of numbers, pasted in.
+ *
+ * The book fills itself from the shop's own records, which covers
+ * everybody the shop has served. It does not cover a list somebody
+ * has on paper or in a spreadsheet — the numbers collected at a
+ * roadshow, the old customer book, the WhatsApp group. Those had to
+ * be typed in one at a time, which for forty numbers means nobody
+ * does it.
+ *
+ * Accepts whatever shape the list is in. Every one of these is the
+ * same subscriber and all of them appear in real lists:
+ *
+ *     050 276 3209          Kofi Mensah, 0502763209
+ *     233 50 276 3209       0502763209 Kofi Mensah
+ *     +233-50-276-3209      502763209
+ *
+ * A line may carry a name beside the number, in either order and
+ * separated by a comma, a tab or a dash. Where it does not, the
+ * number goes in on its own — a number with no name is still somebody
+ * the shop can reach, and refusing it would lose the list.
+ *
+ * `preview: true` reports what would happen and writes nothing. The
+ * screen asks for that first, because a pasted list is somebody
+ * else's data and the one thing worse than not importing it is
+ * importing it wrong.
+ */
+const importContacts = async (req, res) => {
+  try {
+    const text = String(req.body?.text || '');
+    const preview = req.body?.preview === true;
+
+    if (!text.trim()) {
+      return res.status(400).json({ success: false, message: 'Paste the list of numbers first.' });
+    }
+
+    /**
+     * One entry per line, but a list pasted out of a spreadsheet cell
+     * or a chat often arrives separated by commas or semicolons
+     * instead. Split on all of them.
+     */
+    const lines = text
+      .split(/[\r\n;]+/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    if (lines.length > 2000) {
+      return res.status(400).json({
+        success: false,
+        message: `That is ${lines.length} lines. Paste 2,000 at a time or fewer.`,
+      });
+    }
+
+    /**
+     * Pull the number out of a line, and call whatever is left the
+     * name. The number is found by its digits rather than by its
+     * position, so "Kofi, 0244…" and "0244… Kofi" both work.
+     */
+    /**
+     * Every number on a line, and whatever is left over as the name.
+     *
+     * Every number, not the first: a list pasted out of a spreadsheet
+     * often has the same person in two columns — "050 276 3209" beside
+     * "233 50 276 3209" — and a row may carry a second number for the
+     * same customer. They fold together afterwards, so taking all of
+     * them is right either way.
+     *
+     * The run of digits may contain spaces, brackets, dots and dashes,
+     * but NOT tabs or newlines: with \s in the class, a two-column row
+     * was swallowed whole as one twenty-one digit number and the whole
+     * line was reported unreadable.
+     */
+    const readLine = (line) => {
+      const candidates = line.match(/[+\d][\d ().-]{6,}/g) || [];
+      const phones = [];
+      let rest = line;
+      for (const candidate of candidates) {
+        const phone = normaliseGhanaPhone(candidate);
+        if (!phone) continue;
+        if (!phones.includes(phone)) phones.push(phone);
+        rest = rest.replace(candidate, ' ');
+      }
+      const name = rest
+        .replace(/[,;\t|]+/g, ' ')
+        .replace(/\s*[-–—]\s*/g, ' ')
+        // Punctuation left behind by the number itself. "(059) 844 8695"
+        // was leaving the opening bracket as somebody's name.
+        .replace(/[()[\]{}+.]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      // A name needs a letter in it. Whatever is left of a bare number
+      // after the digits go is punctuation, not a person.
+      return { phones, name: /\p{L}/u.test(name) ? name : '' };
+    };
+
+    const wanted = new Map();
+    const unreadable = [];
+
+    for (const line of lines) {
+      const { phones, name } = readLine(line);
+      if (phones.length === 0) {
+        // Kept and shown back, not silently dropped: a line nobody is
+        // told about is a customer quietly missing from the book.
+        if (unreadable.length < 50) unreadable.push(line.slice(0, 60));
+        continue;
+      }
+      for (const phone of phones) {
+        const existing = wanted.get(phone);
+        // The same number twice in one list is one person. The fuller
+        // name wins, as everywhere else here.
+        if (existing === undefined || name.length > existing.length) wanted.set(phone, name);
+      }
+    }
+
+    const numbers = [...wanted.keys()];
+    const already = numbers.length
+      ? await Contact.find({ phone: { $in: numbers } }).select('phone name').lean()
+      : [];
+    const knownBy = new Map(already.map((c) => [c.phone, c]));
+
+    const toAdd = numbers.filter((p) => !knownBy.has(p));
+
+    /**
+     * A number already in the book is not an error and not a
+     * duplicate row — it is simply already there. Where the list
+     * carries a name and the book has none, the name is worth taking.
+     */
+    const namesToFill = numbers.filter((p) => {
+      const known = knownBy.get(p);
+      return known && !String(known.name || '').trim() && wanted.get(p);
+    });
+
+    if (preview) {
+      return res.status(200).json({
+        success: true,
+        data: {
+          preview: true,
+          lines: lines.length,
+          found: numbers.length,
+          adding: toAdd.length,
+          already_there: numbers.length - toAdd.length,
+          naming: namesToFill.length,
+          unreadable,
+          /** A handful, so somebody can see the list was read as
+           *  they meant it before any of it is written. */
+          sample: toAdd.slice(0, 8).map((p) => ({ phone: p, name: wanted.get(p) || '' })),
+        },
+      });
+    }
+
+    const now = new Date();
+    let added = 0;
+    for (const phone of toAdd) {
+      const name = wanted.get(phone) || '';
+      // eslint-disable-next-line no-await-in-loop
+      await Contact.findOneAndUpdate(
+        { phone },
+        {
+          $setOnInsert: {
+            phone,
+            first_seen: now,
+            last_seen: now,
+            visits: 0,
+            total_spent: 0,
+            ...(name ? { name } : {}),
+          },
+        },
+        { upsert: true, setDefaultsOnInsert: true }
+      );
+      added += 1;
+    }
+
+    let named = 0;
+    for (const phone of namesToFill) {
+      // eslint-disable-next-line no-await-in-loop
+      await Contact.updateOne({ phone }, { $set: { name: wanted.get(phone) } });
+      named += 1;
+    }
+
+    const parts = [
+      `${added} number${added === 1 ? '' : 's'} added`,
+      numbers.length - toAdd.length ? `${numbers.length - toAdd.length} already there` : null,
+      named ? `${named} given a name` : null,
+      unreadable.length ? `${unreadable.length} could not be read` : null,
+    ].filter(Boolean);
+
+    return res.status(200).json({
+      success: true,
+      message: `${parts.join(', ')}.`,
+      data: { added, already_there: numbers.length - toAdd.length, named, unreadable },
+    });
+  } catch (err) {
+    console.error('Import contacts error:', err.stack || err.message);
+    return res.status(500).json({ success: false, message: `Could not import: ${err.message}` });
+  }
+};
+
+module.exports = {
+  getContacts, getContactsSummary, createContact, updateContact, backfillContacts,
+  importContacts,
+};
