@@ -72,8 +72,35 @@ export default function MessageCustomersModal({ onClose, onSent, title = 'Messag
   })
 
   /** Everybody who should get this, not merely everybody on screen. */
+  /**
+   * One entry per number, however many times it turns up.
+   *
+   * The server folds repeats too, but only within one batch — it is
+   * handed fifty at a time and cannot see the rest. The same person
+   * landing on two different pages would slip past that, and every
+   * repeat is a credit spent and a customer reading the same words
+   * twice.
+   *
+   * Pages are fetched while the book can be written to, so a row
+   * genuinely can appear on two of them. This is not a theoretical
+   * guard.
+   */
+  const once = (people) => {
+    const seen = new Set()
+    const out = []
+    for (const person of people) {
+      // The digits only, so 0244… and +233 244… are one person here as
+      // they are everywhere else.
+      const key = String(person?.phone || '').replace(/\D/g, '').slice(-9)
+      if (!key || seen.has(key)) continue
+      seen.add(key)
+      out.push(person)
+    }
+    return out
+  }
+
   const gatherRecipients = async () => {
-    if (!everyone) return ticked
+    if (!everyone) return once(ticked)
     const all = []
     for (let page = 1; all.length < MOST; page += 1) {
       const res = await getContacts({
@@ -84,7 +111,7 @@ export default function MessageCustomersModal({ onClose, onSent, title = 'Messag
       const pages = res.data?.pagination?.pages ?? 1
       if (page >= pages || rows.length === 0) break
     }
-    return all
+    return once(all)
   }
 
   const send = async () => {

@@ -570,11 +570,41 @@ const sendBySms = async (req, res) => {
         });
     };
 
+    /**
+     * One message per person, however many times they are in the list.
+     *
+     * A number can reach this twice: the same customer pasted in two
+     * columns of a spreadsheet, a list gathered from two screens, a
+     * page of contacts fetched twice while the book was being written
+     * to. Every one of those costs a credit and reaches somebody who
+     * has already read it — and at Christmas, on a list of hundreds,
+     * it is money and goodwill both.
+     *
+     * Folded on the normalised number, so 0244… and +233 244… are the
+     * same person here as they are everywhere else.
+     */
+    const alreadySent = new Set();
+
     const results = [];
     for (const item of items) {
       const { reminder_id, customer_name, customer_phone, about, amount } = item || {};
       const who = customer_name || 'Customer';
       const message = wordsFor(item || {});
+
+      const key = normaliseGhanaPhone(customer_phone);
+      if (key && alreadySent.has(key)) {
+        // Reported rather than dropped in silence, so a caller that sent
+        // the same person twice can see that it did.
+        results.push({
+          reminder_id,
+          customer_name: who,
+          ok: true,
+          skipped: true,
+          message: 'Already sent to this number in this run.',
+        });
+        continue;
+      }
+      if (key) alreadySent.add(key);
 
       if (!message || !String(message).trim()) {
         results.push({ reminder_id, customer_name: who, ok: false, message: 'There was nothing to send.' });
@@ -627,16 +657,27 @@ const sendBySms = async (req, res) => {
       }
     }
 
-    const sent = results.filter((r) => r.ok).length;
-    const failed = results.length - sent;
+    /**
+     * A duplicate that was skipped is neither sent nor failed. Counting
+     * it as sent would report more messages than were paid for, which
+     * is the one number on this screen somebody checks against their
+     * credit balance.
+     */
+    const skipped = results.filter((r) => r.skipped).length;
+    const sent = results.filter((r) => r.ok && !r.skipped).length;
+    const failed = results.length - sent - skipped;
+
+    const tail = [
+      failed ? `${failed} did not go` : null,
+      skipped ? `${skipped} was a repeat of a number already in this run` : null,
+    ].filter(Boolean).join('. ');
+
     return res.status(200).json({
       success: sent > 0,
-      message: failed === 0
-        ? `Sent to ${sent}.`
-        : sent === 0
-          ? (results[0]?.message || 'None of them went.')
-          : `Sent to ${sent}. ${failed} did not go.`,
-      data: { sent, failed, results },
+      message: sent === 0 && failed > 0
+        ? (results.find((r) => !r.ok)?.message || 'None of them went.')
+        : `Sent to ${sent}.${tail ? ` ${tail}.` : ''}`,
+      data: { sent, failed, skipped, results },
     });
   } catch (err) {
     console.error('Send reminder SMS error:', err.stack || err.message);
